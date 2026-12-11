@@ -7,12 +7,14 @@ left out of the page.
   github  the gh CLI, logged in (gh auth status)
   gitlab  the glab CLI, logged in (glab auth status)
   jira    JIRA_API_TOKEN in the environment, plus jira.site and jira.email in config
-  claude  Claude Code's own files under ~/.claude (or $CLAUDE_CONFIG_DIR); nothing leaves the machine
+  claude    Claude Code's own files under ~/.claude (or $CLAUDE_CONFIG_DIR); nothing leaves the machine
+  opencode  OpenCode's local database (~/.local/share/opencode/opencode.db); token counts only
+  cursor    Cursor's usage export (cursor-usage*.csv in this folder); Cursor keeps no token counts on disk
 
-Usage: python3 fetch.py [--dir FOLDER] [--only github,gitlab,jira,claude]
+Usage: python3 fetch.py [--dir FOLDER] [--only github,gitlab,jira,claude,opencode,cursor]
 Nothing here writes to any service: every call is a read.
 """
-import argparse, base64, calendar, glob, json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import argparse, base64, calendar, csv, glob, json, os, sqlite3, subprocess, sys, urllib.error, urllib.parse, urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
@@ -228,6 +230,7 @@ def fetch_claude(cfg, year, tz):
     # Streamed responses repeat the same usage on several lines, so each message id counts once.
     kinds = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     tokens, models, seen, token_days, sessions = Counter(), Counter(), set(), set(), set()
+    model_tokens, days_tokens = Counter(), Counter()
     for f in glob.glob(str(home / "projects" / "**" / "*.jsonl"), recursive=True):
         for line in open(f, errors="replace"):
             if '"usage"' not in line or '"assistant"' not in line:
@@ -247,6 +250,8 @@ def fetch_claude(cfg, year, tz):
             for k in kinds:
                 tokens[k] += u.get(k) or 0
             models[m.get("model")] += 1
+            model_tokens[m.get("model")] += sum(u.get(k) or 0 for k in kinds)
+            days_tokens[t.date().isoformat()] += sum(u.get(k) or 0 for k in kinds)
             token_days.add(t.date().isoformat())
             sessions.add(d.get("sessionId"))
 
@@ -267,8 +272,87 @@ def fetch_claude(cfg, year, tz):
     print(f"  claude: {prompts} prompts, {sum(tokens.values()):,} tokens logged on {len(token_days)} days")
     return dict(prompts=prompts, slash_commands=slash, days=dict(days), hours={str(h): n for h, n in hours.items()},
                 projects=projects.most_common(10), tokens=dict(tokens), models=models.most_common(),
+                model_tokens=model_tokens.most_common(), days_tokens=dict(days_tokens),
                 token_days=len(token_days), sessions=len(sessions),
                 prompt_coverage_pct=round(100 * covered / prompts) if prompts else 0)
+
+
+# ---------- Other AI agents ----------
+# Each returns the same shape, so compute.py can add every agent's tokens together:
+#   tokens:  {input, output, cache_read, cache_write}   output includes reasoning tokens
+#   models:  [[model, tokens], ...]   days: {"YYYY-MM-DD": tokens}   requests: int
+def agent_totals(rows):
+    """rows: (local datetime, model, input, output, cache_read, cache_write) for every response in the year."""
+    tokens, models, days = Counter(), Counter(), Counter()
+    for t, model, *nums in rows:
+        for k, x in zip(("input", "output", "cache_read", "cache_write"), nums):
+            tokens[k] += x
+        models[model] += sum(nums)
+        days[t.date().isoformat()] += sum(nums)
+    return dict(tokens=dict(tokens), models=models.most_common(), days=dict(days), requests=len(rows))
+
+
+def fetch_opencode(cfg, year, tz):
+    """OpenCode keeps every response, with its token usage, in a local SQLite database."""
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    db = Path((cfg["opencode"] if isinstance(cfg["opencode"], dict) else {}).get("db") or data_home / "opencode" / "opencode.db").expanduser()
+    if not db.exists():
+        print(f"  opencode: no {db}, skipping")
+        return None
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    rows = []
+    for (raw_json,) in con.execute("select data from message"):
+        m = json.loads(raw_json)
+        tk, created = m.get("tokens") or {}, (m.get("time") or {}).get("created")
+        if m.get("role") != "assistant" or not tk or not created:
+            continue
+        t = datetime.fromtimestamp(created / 1000, tz)
+        if t.year == year:
+            cache = tk.get("cache") or {}
+            rows.append((t, m.get("modelID") or "unknown", tk.get("input") or 0,
+                         (tk.get("output") or 0) + (tk.get("reasoning") or 0), cache.get("read") or 0, cache.get("write") or 0))
+    con.close()
+    out = agent_totals(rows)
+    print(f"  opencode: {out['requests']} responses, {sum(out['tokens'].values()):,} tokens")
+    return out
+
+
+def fetch_cursor(cfg, year, tz, root):
+    """Cursor keeps no token counts on disk. Its usage export (cursor.com/dashboard, Usage, Export CSV) has one row per request."""
+    c = cfg["cursor"] if isinstance(cfg["cursor"], dict) else {}
+    files = c.get("csv") or "cursor-usage*.csv"
+    paths = sorted({p for pat in ([files] if isinstance(files, str) else files) for p in root.glob(pat)})
+    if not paths:
+        sys.exit(f"No Cursor usage export matching {files} in {root.resolve()}. Download it from "
+                 "https://cursor.com/dashboard (the Usage tab, not Analytics; set the range to the whole year, Export CSV), save it there, "
+                 "or remove the cursor section from config.json.")
+    want = {"date": "date", "model": "model", "output": "output tokens", "cache_read": "cache read",
+            "cache_write": "input (w/ cache write)", "input": "input (w/o cache write)"}  # two separate amounts, not one inside the other
+    rows, seen = [], set()
+    for path in paths:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh)
+            cols = {h.strip().lower(): h for h in reader.fieldnames or []}
+            missing = [label for label in want.values() if label not in cols]
+            if missing:
+                sys.exit(f"{path.name} has no column {missing} (found {reader.fieldnames}). Cursor may have changed its export format; update fetch_cursor.")
+            num = lambda r, k: int(float(r[cols[want[k]]] or 0))
+            for r in reader:
+                key = tuple(r.values())  # overlapping exports list the same request twice
+                if key in seen:
+                    continue
+                seen.add(key)
+                t = datetime.fromisoformat(r[cols["date"]].strip().replace("Z", "+00:00")).astimezone(tz)
+                if t.year != year:
+                    continue
+                row = (t, r[cols["model"]] or "unknown", num(r, "input"), num(r, "output"), num(r, "cache_read"), num(r, "cache_write"))
+                if "total tokens" in cols and sum(row[2:]) != int(float(r[cols["total tokens"]] or 0)):
+                    sys.exit(f"{path.name}: the token columns don't add up to Total Tokens on the row dated {r[cols['date']]}. "
+                             "Cursor may have changed what its columns mean; update fetch_cursor.")
+                rows.append(row)
+    out = agent_totals(rows)
+    print(f"  cursor: {out['requests']} requests, {sum(out['tokens'].values()):,} tokens from {len(paths)} export(s)")
+    return out
 
 
 def main():
@@ -280,9 +364,10 @@ def main():
     cfg = json.load(open(root / "config.json"))
     year, tz = int(cfg.get("year") or date.today().year), ZoneInfo(cfg.get("timezone") or "UTC")
     (root / "raw").mkdir(exist_ok=True)
-    wanted = set(a.only.split(",")) if a.only else {"github", "gitlab", "jira", "claude"}
+    wanted = set(a.only.split(",")) if a.only else {"github", "gitlab", "jira", "claude", "opencode", "cursor"}
     steps = {"github": lambda: fetch_github(cfg, year), "gitlab": lambda: fetch_gitlab(cfg, year),
-             "jira": lambda: fetch_jira(cfg, year), "claude": lambda: fetch_claude(cfg, year, tz)}
+             "jira": lambda: fetch_jira(cfg, year), "claude": lambda: fetch_claude(cfg, year, tz),
+             "opencode": lambda: fetch_opencode(cfg, year, tz), "cursor": lambda: fetch_cursor(cfg, year, tz, root)}
     for name, step in steps.items():
         enabled = cfg.get(name) not in (None, False)
         if name not in wanted or not enabled:

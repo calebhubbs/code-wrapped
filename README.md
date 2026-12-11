@@ -2,7 +2,7 @@
 
 Your year in code as a swipeable, animated story: merge requests merged, lines
 written, your biggest and smallest MRs, top repos, the code reviews you gave,
-Jira tickets closed, your working hours, how much you used Claude Code, and
+Jira tickets closed, your working hours, how much you used Claude Code, the AI tokens you burned across Claude Code, Cursor and OpenCode, and
 an engineering status. It ends with a shareable summary card and a receipts
 slide that explains where every number comes from.
 
@@ -30,6 +30,9 @@ Optional:
 
 - **Jira Cloud**: `export JIRA_API_TOKEN=...` ([create one](https://id.atlassian.com/manage-profile/security/api-tokens))
 - **Claude Code**: read from `~/.claude` on your machine; nothing is uploaded
+- **OpenCode**: read from its local database; nothing is uploaded
+- **Cursor**: Cursor keeps no token counts on your machine, so export them from
+  [cursor.com/dashboard](https://cursor.com/dashboard) (the Usage tab, not Analytics; whole year; Export CSV) and save the file in your working folder as `cursor-usage.csv`
 
 ```bash
 mkdir ~/code-wrapped-2026 && cd ~/code-wrapped-2026

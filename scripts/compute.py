@@ -19,6 +19,8 @@ YEAR = int(cfg.get("year") or date.today().year)
 TZ = ZoneInfo(cfg.get("timezone") or "UTC")
 raw = lambda name: json.load(open(ROOT / "raw" / f"{name}.json")) if (ROOT / "raw" / f"{name}.json").exists() else None
 GH, GL, JIRA, CLAUDE = raw("github"), raw("gitlab"), raw("jira"), raw("claude")
+# Same shape: see agent_totals in fetch.py. Turned off in config means left out, even if an old raw file is still there.
+AGENTS = {name: raw(key) for name, key in (("OpenCode", "opencode"), ("Cursor", "cursor")) if cfg.get(key) not in (None, False)}
 if not (GH or GL):
     raise SystemExit("No GitHub or GitLab data in raw/. Run fetch.py first; the page needs at least one of them.")
 
@@ -258,6 +260,29 @@ if CLAUDE and CLAUDE["prompts"]:
                   sessions=CLAUDE["sessions"], prompt_coverage_pct=CLAUDE["prompt_coverage_pct"],
                   per_merge=round(CLAUDE["prompts"] / len(merged), 1))
 
+# ---------- AI tokens, every agent added together ----------
+# Claude Code's raw counts use the API's names; the other agents are already in fetch.py's common shape.
+per_agent = {}
+if CLAUDE and CLAUDE.get("tokens"):
+    ct = CLAUDE["tokens"]
+    per_agent["Claude Code"] = dict(
+        tokens=dict(input=ct.get("input_tokens", 0), output=ct.get("output_tokens", 0),
+                    cache_read=ct.get("cache_read_input_tokens", 0), cache_write=ct.get("cache_creation_input_tokens", 0)),
+        models=CLAUDE.get("model_tokens", []), days=CLAUDE.get("days_tokens", {}))
+per_agent |= {name: a for name, a in AGENTS.items() if a and sum(a["tokens"].values())}
+ai_tokens = None
+if per_agent:
+    kinds, models, days = C.Counter(), C.Counter(), C.Counter()
+    for a in per_agent.values():
+        kinds.update(a["tokens"])
+        models.update(dict(a["models"]))
+        days.update(a["days"])
+    by_agent = sorted(((name, sum(a["tokens"].values())) for name, a in per_agent.items()), key=lambda x: -x[1])
+    ai_tokens = dict(total=sum(kinds.values()), output=kinds["output"], cache_read=kinds["cache_read"],
+                     kinds=dict(kinds), by_agent=by_agent, agents=[n for n, _ in by_agent],
+                     top_model=next((m for m, _ in models.most_common() if m), None), days=len(days),
+                     claude_days=CLAUDE["token_days"] if "Claude Code" in per_agent else None)
+
 uses_gitlab = any(m["host"] == "GitLab" for m in mrs)
 stats = dict(
     year=YEAR, name=cfg["name"], company=cfg.get("company"), timezone=str(TZ),
@@ -300,7 +325,7 @@ stats = dict(
                  comments=sum(v["comments"] for v in human.values()), people=len(people),
                  top_people=people.most_common(5), ratio=round(len(human) / len(merged), 2),
                  most_discussed=most_discussed and {k: most_discussed[k] for k in ("title", "name", "url", "comments")}),
-    jira=jira, claude=claude,
+    jira=jira, claude=claude, ai_tokens=ai_tokens,
 )
 
 # Self-checks: totals that come from different paths must agree before anything is shown.
@@ -310,6 +335,7 @@ assert sum(buckets.values()) == len(sizes) == len(merged) - stats["size"]["zero_
 assert sum(n for _, n in stats["types"]) == len(merged)
 assert not any(excluded(m["path"], m["title"]) for m in mrs)
 assert stats["reviews"]["approved"] <= stats["reviews"]["humans"]
+assert not ai_tokens or ai_tokens["total"] == sum(n for _, n in ai_tokens["by_agent"])
 json.dump(stats, open(ROOT / "stats.json", "w"), indent=1, default=str)
-print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "jira", "claude")}, indent=1, default=str))
+print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "jira", "claude", "ai_tokens")}, indent=1, default=str))
 print("Wrote stats.json. Next: python3 build.py")

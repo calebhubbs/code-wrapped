@@ -35,9 +35,15 @@ def big_num(x):
     """Huge counts shortened (12.9 billion -> 12.9B) so they fit one line; still counts up."""
     for div, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
         if x >= div:
-            v = round(x / div, 1)
-            return f'<b class="n" data-n="{v}" data-d="1">{v:,.1f}</b><small>{unit}</small>'
+            # Three whole digits are already precise enough, and a decimal there runs off the slide.
+            v, d = (round(x / div), 0) if x / div >= 100 else (round(x / div, 1), 1)
+            return f'<b class="n" data-n="{v}" data-d="{d}">{v:,.{d}f}</b><small>{unit}</small>'
     return num(x)
+
+
+def and_list(items):
+    """"A", "A and B", "A, B and C"."""
+    return " and ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
 
 
 def short(x):
@@ -47,12 +53,12 @@ def short(x):
     return n(x)
 
 
-def bars(rows, accent_first=True):
+def bars(rows, accent_first=True, fmt=n):
     top = max(v for _, v in rows)
     out = []
     for i, (k, v) in enumerate(rows, 1):
         out.append(f'<li class="rise" style="--i:{i}"><span class="rk">{i}</span><span class="nm">{e(str(k))}</span>'
-                   f'<span class="vl">{n(v)}</span><i style="width:{100 * v / top:.1f}%"{" class=hot" if accent_first and i == 1 else ""}></i></li>')
+                   f'<span class="vl">{fmt(v)}</span><i style="width:{100 * v / top:.1f}%"{" class=hot" if accent_first and i == 1 else ""}></i></li>')
     return f'<ol class="bars">{"".join(out)}</ol>'
 
 
@@ -67,13 +73,13 @@ def link(url, text):
     return f'<a class="pill" href="{e(url)}" target="_blank" rel="noopener">{text} ↗</a>'
 
 
-mrs, lines, size, rep, t, rv, j, ai = S["mrs"], S["lines"], S["size"], S["repos"], S["time"], S["reviews"], S["jira"], S["claude"]
+mrs, lines, size, rep, t, rv, j, ai, tok = S["mrs"], S["lines"], S["size"], S["repos"], S["time"], S["reviews"], S["jira"], S["claude"], S.get("ai_tokens")
 big, tr = size["biggest"], rep["top_repo"]
 slides = []
 add = lambda theme, fx, body, cls="": slides.append((theme, fx, body, cls))
 
 where = f" at {e(S['company'])}" if S.get("company") else ""
-sources = [MR_LONG + "s", "code review"] + (["tickets"] if j else []) + (["Claude"] if ai else [])
+sources = [MR_LONG + "s", "code review"] + (["tickets"] if j else []) + (["AI agents" if tok and len(tok["agents"]) > 1 else "Claude"] if ai or tok else [])
 add("holo", "ring", f"""
   <div class="disc rise" style="--i:0"><span>{YEAR}</span></div>
   <h1 class="rise" style="--i:1">Your {YEAR}<br>Wrapped</h1>
@@ -255,19 +261,24 @@ if ai:
   <p class="rise" style="--i:4">Your busiest day was {e(ai["busiest_day"])}. Most of your asking happened in:</p>
   <ol class="links rise" style="--i:5">{projects}</ol>
   <p class="small rise" style="--i:6">Plus {n(ai["slash_commands"])} slash commands, not counted as prompts.</p>""")
-    if ai["tokens_total"]:
-        cache_pct = round(100 * ai["tokens"].get("cache_read_input_tokens", 0) / ai["tokens_total"])
-        top_model = (ai["models"][0][0] or "").removeprefix("claude-")
-        add("lav", "shapes", f"""
-  <p class="kicker rise" style="--i:0">Claude read and wrote</p>
-  <h2 class="mega rise" style="--i:1">{big_num(ai["tokens_total"])}</h2>
+
+if tok:
+    cache_pct = round(100 * tok["cache_read"] / tok["total"])
+    top_model = (tok["top_model"] or "").removeprefix("claude-")
+    breakdown = bars(tok["by_agent"], fmt=short) if len(tok["by_agent"]) > 1 else ""
+    claude_note = (f" Claude Code's count covers the {plural(tok['claude_days'], 'day')} of session logs still on this computer; "
+                   "it deletes old logs (after 30 days by default), so the real total is higher.") if tok["claude_days"] is not None else ""
+    add("lav", "shapes", f"""
+  <p class="kicker rise" style="--i:0">{"Your AI agents" if len(tok["agents"]) > 1 else e(tok["agents"][0])} read and wrote</p>
+  <h2 class="mega rise" style="--i:1">{big_num(tok["total"])}</h2>
   <h3 class="rise" style="--i:2">tokens</h3>
   <div class="trio rise" style="--i:3">
-    <div><b>{short(ai["tokens_out"])}</b><span>tokens Claude wrote back</span></div>
+    <div><b>{short(tok["output"])}</b><span>tokens written back</span></div>
     <div><b>{cache_pct}%</b><span>re-read from cache</span></div>
     <div><b>{e(top_model)}</b><span>your most-used model</span></div>
   </div>
-  <p class="small rise" style="--i:4">From Claude Code's logs on this computer, which cover {plural(ai["token_days"], "day")} and {ai["prompt_coverage_pct"]}% of your prompts this year. Claude Code deletes old session logs (after 30 days by default), so the real total is higher.</p>""")
+  {breakdown}
+  <p class="small rise" style="--i:9">Input, output and cache tokens from {e(and_list(tok["agents"]))}, added together.{claude_note}</p>""")
 
 
 # ---------- engineering status: the first archetype whose test passes ----------
@@ -327,6 +338,7 @@ summary_text = "\n".join([
     *([f"{n(reviews_n)} teammates' {MRS} reviewed · {n(rv['approved'])} approvals · {n(rv['comments'])} comments"] if reviews_n else []),
     *([f"{n(j['resolved'])} Jira tickets done"] if j else []),
     *([f"{n(ai['prompts'])} prompts to Claude Code"] if ai else []),
+    *([f"{short(tok['total'])} AI tokens ({', '.join(tok['agents'])})"] if tok else []),
     "Top repos: " + ", ".join(label(r["repo"]) for r in rep["top"][:3]),
     f"Biggest {MR}: {big['title']} ({n(big['size'])} lines)",
     f"Engineering status: {status}",
@@ -367,7 +379,12 @@ receipts = [
 if j:
     receipts.insert(6, f"<b>Jira.</b> Tickets assigned to you and moved to Done in {YEAR}. \"Wrote\" means you reported it in {YEAR}.")
 if ai:
-    receipts.append(f"<b>Claude.</b> Prompts are what you typed into Claude Code in {YEAR}, from its local history; slash commands are left out. Tokens add up every response in the session logs still on this computer, input, output and cache together.")
+    receipts.append(f"<b>Claude.</b> Prompts are what you typed into Claude Code in {YEAR}, from its local history; slash commands are left out.")
+if tok:
+    sources_ = {"Claude Code": "its session logs still on this computer", "OpenCode": "its local database",
+                "Cursor": "your usage export from cursor.com (Cursor keeps no token counts on disk)"}
+    receipts.append(f"<b>AI tokens.</b> Input, output, reasoning and cache tokens for every response in {YEAR}, added across agents: "
+                    + "; ".join(f"{e(a)} from {sources_[a]}" for a in tok["agents"]) + ".")
 add("dark", "none", f"""
   <h2 class="title rise" style="--i:0">The receipts</h2>
   <p>Every number here comes straight from the APIs, pulled {e(S["generated"])}. Times are in {e(S["timezone"])}.</p>
