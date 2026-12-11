@@ -42,7 +42,8 @@ def main():
              "github_issues": lambda: github.fetch_issues(cfg, year), "azure_boards": lambda: azure_devops.fetch_boards(cfg, year),
              "asana": lambda: asana.fetch(cfg, year), "shortcut": lambda: shortcut.fetch(cfg, year),
              "claude": lambda: fetch_claude(cfg, year, tz),
-             "opencode": lambda: fetch_opencode(cfg, year, tz), "cursor": lambda: fetch_cursor(cfg, year, tz, root)}
+             "opencode": lambda: fetch_opencode(cfg, year, tz), "cursor": lambda: fetch_cursor(cfg, year, tz, root),
+             "codex": lambda: ai.fetch_codex(cfg, year, tz)}
     wanted = set(a.only.split(",")) if a.only else set(steps)
     for name, step in steps.items():
         # Azure Boards rides on the azure_devops section (same token), so it's switched on there; same rule as compute.turned_on.

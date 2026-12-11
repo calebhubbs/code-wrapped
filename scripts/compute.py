@@ -30,7 +30,7 @@ def turned_on(source):
 
 
 # Same shape: see agent_totals in sources/ai.py.
-AGENTS = {name: raw(key) for name, key in (("OpenCode", "opencode"), ("Cursor", "cursor")) if turned_on(key)}
+AGENTS = {name: raw(key) for name, key in (("OpenCode", "opencode"), ("Cursor", "cursor"), ("Codex", "codex")) if turned_on(key)}
 # Newer sources write the shared MR/Review and Ticket shapes themselves (see the design doc); GitHub, GitLab and Jira
 # keep their raw API dumps and are turned into those shapes below.
 CODE_HOSTS = [raw(k) for k in ("bitbucket", "bitbucket_server", "azure_devops") if turned_on(k) and raw(k)]
@@ -305,18 +305,23 @@ if boards:
                    epics=C.Counter(t["epic"] for t in resolved if t["epic"]).most_common(5),
                    median_cycle_days=st.median(cycle) if cycle else None)
 
-# ---------- Claude Code ----------
-claude = None
+# ---------- AI prompts, every tool added together ----------
+asked = {name: a for name, a in AGENTS.items() if a and a.get("prompts")}
 if CLAUDE and CLAUDE["prompts"]:
-    cdays = CLAUDE["days"]
-    busiest = max(cdays, key=cdays.get)
-    claude = dict(prompts=CLAUDE["prompts"], slash_commands=CLAUDE["slash_commands"], active_days=len(cdays),
-                  busiest_day=date.fromisoformat(busiest).strftime("%A, %B %-d"), busiest_day_n=cdays[busiest],
-                  projects=[(p, c) for p, c in CLAUDE["projects"] if not excluded(p)][:5],
-                  tokens_total=sum(CLAUDE["tokens"].values()), tokens_out=CLAUDE["tokens"].get("output_tokens", 0),
-                  tokens=CLAUDE["tokens"], models=CLAUDE["models"][:3], token_days=CLAUDE["token_days"],
-                  sessions=CLAUDE["sessions"], prompt_coverage_pct=CLAUDE["prompt_coverage_pct"],
-                  per_merge=round(CLAUDE["prompts"] / len(merged), 1))
+    asked["Claude Code"] = dict(prompts=CLAUDE["prompts"], prompt_days=CLAUDE["days"], projects=CLAUDE["projects"])
+ai = None
+if asked:
+    prompt_days, prompt_projects = C.Counter(), C.Counter()
+    for a in asked.values():
+        prompt_days.update(a["prompt_days"])
+        prompt_projects.update(dict(a["projects"]))
+    busiest = max(prompt_days, key=prompt_days.get)
+    total_prompts = sum(a["prompts"] for a in asked.values())
+    ai = dict(tools=sorted(((name, a["prompts"]) for name, a in asked.items()), key=lambda x: -x[1]), prompts=total_prompts,
+              active_days=len(prompt_days), busiest_day=date.fromisoformat(busiest).strftime("%A, %B %-d"),
+              busiest_day_n=prompt_days[busiest], projects=[(p, c) for p, c in prompt_projects.most_common() if not excluded(p)][:5],
+              per_merge=round(total_prompts / len(merged), 1),
+              slash_commands=CLAUDE["slash_commands"] if "Claude Code" in asked else None)  # only Claude Code's history marks them
 
 # ---------- AI tokens, every agent added together ----------
 # Claude Code's raw counts use the API's names; the other agents are already in fetch.py's common shape.
@@ -385,7 +390,7 @@ stats = dict(
                  comments=sum(v["comments"] for v in human.values()), people=len(people),
                  top_people=people.most_common(5), ratio=round(len(human) / len(merged), 2),
                  most_discussed=most_discussed and {k: most_discussed[k] for k in ("title", "name", "url", "comments")}),
-    tickets=tickets, claude=claude, ai_tokens=ai_tokens,
+    tickets=tickets, ai=ai, ai_tokens=ai_tokens,
 )
 
 # Self-checks: totals that come from different paths must agree before anything is shown.
@@ -397,7 +402,8 @@ assert not any(excluded(m["path"], m["title"]) for m in mrs)
 assert stats["reviews"]["approved"] <= stats["reviews"]["humans"]
 _fri_4pm, _mon_10am = datetime(2026, 1, 9, WORK_START + 7, tzinfo=TZ), datetime(2026, 1, 12, WORK_START + 1, tzinfo=TZ)
 assert work_hours_between(_fri_4pm, _mon_10am) == (WORK_END - WORK_START - 7) + 1, "weekend hours leaked into time to merge"
+assert not ai or ai["prompts"] == sum(n for _, n in ai["tools"])
 assert not ai_tokens or ai_tokens["total"] == sum(n for _, n in ai_tokens["by_agent"])
 json.dump(stats, open(ROOT / "stats.json", "w"), indent=1, default=str)
-print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "tickets", "claude", "ai_tokens")}, indent=1, default=str))
+print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "tickets", "ai", "ai_tokens")}, indent=1, default=str))
 print("Wrote stats.json. Next: python3 build.py")

@@ -87,5 +87,26 @@ class SharedShapes(unittest.TestCase):
         self.assertNotIn("You also wrote", html)
 
 
+def prompts_only(n, day="2026-03-02"):
+    return {"prompts": n, "prompt_days": {day: n}, "projects": [["web", n]], "tokens": {}, "models": [], "days": {}, "requests": 0}
+
+
+class AiTools(unittest.TestCase):
+    def test_prompts_add_up_across_tools(self):
+        stats, html = run({"github": {"orgs": []}, "claude": True, "codex": True, "cursor": {}},
+                          {"github": GITHUB, "claude": CLAUDE, "codex": prompts_only(4), "cursor": prompts_only(2, "2026-03-04")})
+        self.assertEqual(stats["ai"]["prompts"], 9)
+        self.assertEqual(stats["ai"]["tools"], [["Codex", 4], ["Claude Code", 3], ["Cursor", 2]])
+        self.assertEqual(stats["ai"]["active_days"], 2)
+        self.assertIn("You and your AI", html)
+        self.assertIn("slash commands, not counted", html)
+
+    def test_one_tool_is_named_and_has_no_slash_line(self):
+        stats, html = run({"github": {"orgs": []}, "codex": True}, {"github": GITHUB, "codex": prompts_only(4)})
+        self.assertIn("You and Codex", html)
+        self.assertNotIn("slash commands, not counted", html)
+        self.assertIsNone(stats["ai_tokens"])
+
+
 if __name__ == "__main__":
     unittest.main()

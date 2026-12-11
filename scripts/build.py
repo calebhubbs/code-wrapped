@@ -73,14 +73,16 @@ def link(url, text):
     return f'<a class="pill" href="{e(url)}" target="_blank" rel="noopener">{text} ↗</a>'
 
 
-mrs, lines, size, rep, t, rv, tix, ai, tok = S["mrs"], S["lines"], S["size"], S["repos"], S["time"], S["reviews"], S["tickets"], S["claude"], S.get("ai_tokens")
+mrs, lines, size, rep, t, rv, tix, ai, tok = S["mrs"], S["lines"], S["size"], S["repos"], S["time"], S["reviews"], S["tickets"], S["ai"], S.get("ai_tokens")
 # size is null when no host reported line counts (Azure DevOps): the line and size slides are left out.
 big, tr = size and size["biggest"], rep["top_repo"]
 slides = []
 add = lambda theme, fx, body, cls="": slides.append((theme, fx, body, cls))
 
+ai_tools = sorted({name for name, _ in (ai or {}).get("tools", [])} | set((tok or {}).get("agents", [])))
+ai_name = "AI agents" if len(ai_tools) > 1 else ai_tools[0].replace("Claude Code", "Claude") if ai_tools else ""
 where = f" at {e(S['company'])}" if S.get("company") else ""
-sources = [MR_LONG + "s", "code review"] + (["tickets"] if tix else []) + (["AI agents" if tok and len(tok["agents"]) > 1 else "Claude"] if ai or tok else [])
+sources = [MR_LONG + "s", "code review"] + (["tickets"] if tix else []) + ([ai_name] if ai or tok else [])
 add("holo", "ring", f"""
   <div class="disc rise" style="--i:0"><span>{YEAR}</span></div>
   <h1 class="rise" style="--i:1">Your {YEAR}<br>Wrapped</h1>
@@ -261,19 +263,22 @@ add("salmon", "top", f"""
   <p class="rise" style="--i:2">Your longest run: <b>{t["workday_streak"]} workdays in a row</b>, ending {e(t["workday_streak_end"])}.</p>""")
 
 if ai:
-    projects ="".join(f'<li><b>{e(p)}</b> · {n(c)}</li>' for p, c in ai["projects"][:3])
+    projects = "".join(f'<li><b>{e(p)}</b> · {n(c)}</li>' for p, c in ai["projects"][:3])
+    one_tool = ai["tools"][0][0] if len(ai["tools"]) == 1 else None
+    short_name = one_tool.replace("Claude Code", "Claude") if one_tool else "AI"
     add("teal", "corners", f"""
-  <p class="kicker rise" style="--i:0">You and Claude</p>
+  <p class="kicker rise" style="--i:0">You and {"" if one_tool else "your "}{e(short_name)}</p>
   <h2 class="mega{" long" if ai["prompts"] >= 10000 else ""} rise" style="--i:1">{num(ai["prompts"])}</h2>
-  <h3 class="rise" style="--i:2">prompts to Claude Code</h3>
+  <h3 class="rise" style="--i:2">prompts{" to " + e(one_tool) if one_tool else ""}</h3>
   <div class="trio rise" style="--i:3">
-    <div><b>{n(ai["active_days"])}</b><span>days with Claude</span></div>
+    <div><b>{n(ai["active_days"])}</b><span>days with {e(short_name)}</span></div>
     <div><b>{n(ai["busiest_day_n"])}</b><span>prompts on your busiest day</span></div>
     <div><b>{ai["per_merge"]:g}</b><span>prompts per merged {MR}</span></div>
   </div>
-  <p class="rise" style="--i:4">Your busiest day was {e(ai["busiest_day"])}. Most of your asking happened in:</p>
-  <ol class="links rise" style="--i:5">{projects}</ol>
-  <p class="small rise" style="--i:6">Plus {n(ai["slash_commands"])} slash commands, not counted as prompts.</p>""")
+  {"" if one_tool else bars(ai["tools"], False)}
+  <p class="rise" style="--i:4">Your busiest day was {e(ai["busiest_day"])}.{" Most of your asking happened in:" if projects else ""}</p>
+  {f'<ol class="links rise" style="--i:5">{projects}</ol>' if projects else ""}
+  {f'<p class="small rise" style="--i:6">Plus {n(ai["slash_commands"])} slash commands, not counted as prompts.</p>' if ai["slash_commands"] is not None else ""}""")
 
 if tok:
     cache_pct = round(100 * tok["cache_read"] / tok["total"])
@@ -350,7 +355,7 @@ summary_text = "\n".join([
     *([f"+{n(lines['added'])} / −{n(lines['deleted'])} lines · median {MR} {size['median']} lines"] if size else []),
     *([f"{n(reviews_n)} teammates' {MRS} reviewed · {n(rv['approved'])} approvals · {n(rv['comments'])} comments"] if reviews_n else []),
     *([f"{n(tix['resolved'])} {' and '.join(tix['sources'])} tickets done"] if tix else []),
-    *([f"{n(ai['prompts'])} prompts to Claude Code"] if ai else []),
+    *([f"{n(ai['prompts'])} prompts to {and_list([name for name, _ in ai['tools']])}"] if ai else []),
     *([f"{short(tok['total'])} AI tokens ({', '.join(tok['agents'])})"] if tok else []),
     "Top repos: " + ", ".join(label(r["repo"]) for r in rep["top"][:3]),
     *([f"Biggest {MR}: {big['title']} ({n(big['size'])} lines)"] if size else []),
@@ -359,7 +364,7 @@ summary_text = "\n".join([
 cells = [(f"{MRS} merged", merged_n), (f"{MRS} reviewed", reviews_n)]
 cells += [("Lines written", lines["added"])] if lines["measured_mrs"] else []
 cells += [("Tickets done", tix["resolved"])] if tix else []
-cells += [("Claude prompts", ai["prompts"])] if ai else []
+cells += [(f"{ai_name.removesuffix(' agents')} prompts", ai["prompts"])] if ai else []
 if len(cells) % 2:
     cells.append(("Active days", t["active_days"]))  # fills the two-column grid's empty spot
 second_list = (("Top features", [k for k, _ in S["scopes"][:5]]) if len(S["scopes"]) >= 3
@@ -398,10 +403,13 @@ if tix:
     receipts.insert(-3, f"<b>Tickets.</b> Tickets assigned to you and moved to done in {YEAR}, from {e(' and '.join(tix['sources']))}."
                     + (f" \"Wrote\" means you reported it in {YEAR}." if tix["reported"] is not None else ""))
 if ai:
-    receipts.append(f"<b>Claude.</b> Prompts are what you typed into Claude Code in {YEAR}, from its local history; slash commands are left out.")
+    asked_from = {"Claude Code": "Claude Code's local history (slash commands left out)", "Codex": "Codex's local history (slash commands left out)",
+                  "Cursor": "messages you sent in Cursor conversations started that year, from its local database"}
+    receipts.append(f"<b>Prompts.</b> What you typed into your AI tools in {YEAR}: " + "; ".join(asked_from[name] for name, _ in ai["tools"]) + ".")
 if tok:
     sources_ = {"Claude Code": "its session logs still on this computer", "OpenCode": "its local database",
-                "Cursor": "your usage export from cursor.com (Cursor keeps no token counts on disk)"}
+                "Cursor": "your usage export from cursor.com (Cursor keeps no token counts on disk)",
+                "Codex": "the running totals in its session logs"}
     receipts.append(f"<b>AI tokens.</b> Input, output, reasoning and cache tokens for every response in {YEAR}, added across agents: "
                     + "; ".join(f"{e(a)} from {sources_[a]}" for a in tok["agents"]) + ".")
 add("dark", "none", f"""

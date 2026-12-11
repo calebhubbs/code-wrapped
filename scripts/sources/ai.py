@@ -1,5 +1,5 @@
 """AI coding tools: prompts and token counts from files on this computer (and Cursor's usage export)."""
-import csv, glob, json, os, sqlite3, sys
+import csv, glob, json, os, platform, sqlite3, sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -86,6 +86,7 @@ def fetch_claude(cfg, year, tz):
 # Each returns the same shape, so compute.py can add every agent's tokens together:
 #   tokens:  {input, output, cache_read, cache_write}   output includes reasoning tokens
 #   models:  [[model, tokens], ...]   days: {"YYYY-MM-DD": tokens}   requests: int
+# Agents that keep a prompt history add prompts: int, prompt_days: {"YYYY-MM-DD": prompts}, projects: [[name, prompts], ...].
 def agent_totals(rows):
     """rows: (local datetime, model, input, output, cache_read, cache_write) for every response in the year."""
     tokens, models, days = Counter(), Counter(), Counter()
@@ -122,11 +123,85 @@ def fetch_opencode(cfg, year, tz):
     return out
 
 
+def fetch_codex(cfg, year, tz):
+    """Codex CLI: prompts from its history, tokens from the running total each session log ends with. Counts only."""
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    if not (home / "history.jsonl").exists():
+        print(f"  codex: no {home / 'history.jsonl'}, skipping")
+        return None
+    rows, session_project = [], {}
+    for f in glob.glob(str(home / "sessions" / "**" / "rollout-*.jsonl"), recursive=True):
+        model, last = "unknown", None
+        for line in open(f, errors="replace"):
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            p = d.get("payload") or {}
+            if d.get("type") == "session_meta":
+                session_project[p.get("id")] = Path(p.get("cwd") or "unknown").name
+            elif d.get("type") == "turn_context":
+                model = p.get("model") or model
+            elif p.get("type") == "token_count" and p.get("info"):
+                last = (d["timestamp"], p["info"]["total_token_usage"])  # a running total, so only the last one counts
+        if last:
+            t, u = datetime.fromisoformat(last[0].replace("Z", "+00:00")).astimezone(tz), last[1]
+            # input_tokens includes the cached ones; output_tokens already includes reasoning.
+            if t.year == year:  # shortcut: a session's tokens land on the day it ended, even if it ran past midnight
+                rows.append((t, model, u["input_tokens"] - u["cached_input_tokens"], u["output_tokens"], u["cached_input_tokens"], 0))
+    prompts, days, projects = 0, Counter(), Counter()
+    for line in open(home / "history.jsonl", errors="replace"):
+        try:
+            h = json.loads(line)
+        except ValueError:
+            continue
+        text, t = (h.get("text") or "").strip(), datetime.fromtimestamp(h.get("ts") or 0, tz)
+        if not text or text.startswith("/") or t.year != year:
+            continue
+        prompts += 1
+        days[t.date().isoformat()] += 1
+        projects[session_project.get(h.get("session_id"), "unknown")] += 1
+    out = agent_totals(rows) | dict(prompts=prompts, prompt_days=dict(days), projects=projects.most_common(10))
+    print(f"  codex: {prompts} prompts, {sum(out['tokens'].values()):,} tokens")
+    return out
+
+
+def cursor_db_path():
+    if platform.system() == "Darwin":
+        return Path.home() / "Library/Application Support/Cursor/User/globalStorage/state.vscdb"
+    if platform.system() == "Windows":
+        return Path(os.environ.get("APPDATA", "")) / "Cursor/User/globalStorage/state.vscdb"
+    return Path.home() / ".config/Cursor/User/globalStorage/state.vscdb"
+
+
+def cursor_prompts(db, year, tz):
+    """Your messages (bubble type 1) in Cursor conversations started in the year, from its local database opened read-only."""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    started = {key.split(":", 1)[1]: ms for key, ms in con.execute(
+        "select key, json_extract(value, '$.createdAt') from cursorDiskKV where key like 'composerData:%' and json_valid(value)")}
+    days = Counter()
+    for (key,) in con.execute("select key from cursorDiskKV where key like 'bubbleId:%' and json_valid(value) "
+                              "and json_extract(value, '$.type') = 1"):
+        ms = started.get(key.split(":")[1])
+        if isinstance(ms, (int, float)):
+            t = datetime.fromtimestamp(ms / 1000, tz)
+            if t.year == year:
+                days[t.date().isoformat()] += 1
+    con.close()
+    return dict(prompts=sum(days.values()), prompt_days=dict(days), projects=[])  # Cursor's database doesn't say which project
+
+
 def fetch_cursor(cfg, year, tz, root):
-    """Cursor keeps no token counts on disk. Its usage export (cursor.com/dashboard, Usage, Export CSV) has one row per request."""
+    """Prompts from Cursor's local database. Cursor keeps no full token counts on disk, so tokens come from its usage
+    export (cursor.com/dashboard, Usage, Export CSV), one row per request, when one is saved here."""
     c = cfg["cursor"] if isinstance(cfg["cursor"], dict) else {}
+    db = Path(c.get("db") or cursor_db_path()).expanduser()
+    asked = cursor_prompts(db, year, tz) if db.exists() else None
     files = c.get("csv") or "cursor-usage*.csv"
     paths = sorted({p for pat in ([files] if isinstance(files, str) else files) for p in root.glob(pat)})
+    if not paths and asked:
+        print(f"  cursor: {asked['prompts']} prompts; no usage export, so no tokens")
+        return agent_totals([]) | asked
     if not paths:
         sys.exit(f"No Cursor usage export matching {files} in {root.resolve()}. Download it from "
                  "https://cursor.com/dashboard (the Usage tab, not Analytics; set the range to the whole year, Export CSV), save it there, "
@@ -155,6 +230,6 @@ def fetch_cursor(cfg, year, tz, root):
                     sys.exit(f"{path.name}: the token columns don't add up to Total Tokens on the row dated {r[cols['date']]}. "
                              "Cursor may have changed what its columns mean; update fetch_cursor.")
                 rows.append(row)
-    out = agent_totals(rows)
-    print(f"  cursor: {out['requests']} requests, {sum(out['tokens'].values()):,} tokens from {len(paths)} export(s)")
+    out = agent_totals(rows) | (asked or {})
+    print(f"  cursor: {out.get('prompts', 0)} prompts, {out['requests']} requests, {sum(out['tokens'].values()):,} tokens from {len(paths)} export(s)")
     return out

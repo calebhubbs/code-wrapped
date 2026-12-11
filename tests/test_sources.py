@@ -3,12 +3,13 @@
 These catch parsing and counting bugs. They can't catch a live API behaving differently from its docs;
 README lists which sources have only been checked this way.
 """
-import os, sys, unittest
+import json, os, sqlite3, sys, tempfile, unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from sources import asana, azure_devops, bitbucket, common, github, linear, shortcut  # noqa: E402
+from sources import ai, asana, azure_devops, bitbucket, common, github, linear, shortcut  # noqa: E402
 
 
 class FakeHttp:
@@ -283,6 +284,75 @@ class GitHubIssues(unittest.TestCase):
         self.assertEqual(done_and_reported(got), {"https://github.com/acme/web/issues/1": (True, False)})
         t = got["tickets"][0]
         self.assertEqual((t["source"], t["type"], t["project"], t["epic"]), ("GitHub Issues", "Issue", "web", "v2"))
+
+
+def jsonl(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def secs(day, hour=15):
+    return int(datetime(2026, 3, day, hour, tzinfo=timezone.utc).timestamp())
+
+
+def token_event(ts, inp, cached, out):
+    return {"timestamp": ts, "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {
+        "input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out, "reasoning_output_tokens": 1, "total_tokens": inp + out}}}}
+
+
+class Codex(unittest.TestCase):
+    def test_prompts_skip_slash_commands_and_last_token_count_wins(self):
+        home = Path(tempfile.mkdtemp())
+        jsonl(home / "history.jsonl", [{"session_id": "s1", "ts": secs(2), "text": "fix the build"},
+                                       {"session_id": "s1", "ts": secs(2, 16), "text": "/review"},
+                                       {"session_id": "s2", "ts": secs(4), "text": "add a test"},
+                                       {"session_id": "s0", "ts": secs(4) - 400 * 86400, "text": "last year"}])
+        jsonl(home / "sessions/2026/03/02/rollout-a.jsonl", [
+            {"timestamp": "2026-03-02T15:00:00Z", "type": "session_meta", "payload": {"id": "s1", "cwd": "/code/web"}},
+            {"timestamp": "2026-03-02T15:00:01Z", "type": "turn_context", "payload": {"model": "gpt-5"}},
+            token_event("2026-03-02T15:01:00Z", 100, 60, 10), {"timestamp": "2026-03-02T15:01:30Z", "type": "event_msg", "payload": {"type": "token_count", "info": None}},
+            token_event("2026-03-02T15:02:00Z", 300, 200, 30)])
+        jsonl(home / "sessions/2026/03/04/rollout-b.jsonl", [
+            {"timestamp": "2026-03-04T15:00:00Z", "type": "session_meta", "payload": {"id": "s2", "cwd": "/code/api"}},
+            {"timestamp": "2026-03-04T15:00:01Z", "type": "turn_context", "payload": {"model": "gpt-5"}},
+            token_event("2026-03-04T15:02:00Z", 50, 0, 5)])
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+            got = ai.fetch_codex({"codex": True}, 2026, timezone.utc)
+        self.assertEqual(got["prompts"], 2)
+        self.assertEqual(got["prompt_days"], {"2026-03-02": 1, "2026-03-04": 1})
+        self.assertEqual(sorted(map(list, got["projects"])), [["api", 1], ["web", 1]])
+        self.assertEqual(got["tokens"], {"input": 100 + 50, "cache_read": 200, "output": 35, "cache_write": 0})
+        self.assertEqual(list(map(list, got["models"])), [["gpt-5", 385]])
+
+    def test_no_codex_folder_skips(self):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": "/nonexistent/codex"}):
+            self.assertIsNone(ai.fetch_codex({"codex": True}, 2026, timezone.utc))
+
+
+def cursor_db(rows):
+    path = Path(tempfile.mkdtemp()) / "state.vscdb"
+    con = sqlite3.connect(path)
+    con.execute("create table cursorDiskKV (key text unique on conflict replace, value blob)")
+    con.executemany("insert into cursorDiskKV values (?, ?)", [(k, json.dumps(v) if v is not None else None) for k, v in rows])
+    con.commit()
+    con.close()
+    return path
+
+
+class CursorPrompts(unittest.TestCase):
+    def test_user_messages_dated_by_their_conversation_without_a_usage_export(self):
+        ms = lambda day: secs(day) * 1000
+        db = cursor_db([("composerData:c1", {"createdAt": ms(2)}), ("composerData:c2", {"createdAt": ms(5) - 400 * 86400000}),
+                        ("bubbleId:c1:b1", {"type": 1}), ("bubbleId:c1:b2", {"type": 2}), ("bubbleId:c1:b3", {"type": 1}),
+                        ("bubbleId:c2:b1", {"type": 1}), ("bubbleId:c9:b1", None)])
+        got = ai.fetch_cursor({"cursor": {"db": str(db)}}, 2026, timezone.utc, Path(tempfile.mkdtemp()))
+        self.assertEqual((got["prompts"], got["prompt_days"]), (2, {"2026-03-02": 2}))
+        self.assertEqual(got["tokens"], {})  # no export: Cursor is left out of the token slide
+
+    def test_no_database_and_no_export_says_where_to_get_one(self):
+        with self.assertRaises(SystemExit) as stop:
+            ai.fetch_cursor({"cursor": {"db": "/nonexistent.vscdb"}}, 2026, timezone.utc, Path(tempfile.mkdtemp()))
+        self.assertIn("cursor.com/dashboard", str(stop.exception))
 
 
 if __name__ == "__main__":
