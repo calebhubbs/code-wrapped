@@ -369,7 +369,7 @@ receipts = [
 if j:
     receipts.insert(6, f"<b>Jira.</b> Tickets assigned to you and moved to Done in {YEAR}. \"Wrote\" means you reported it in {YEAR}.")
 if ai:
-    receipts.append(f"<b>Claude.</b> Prompts are what you typed into Claude Code in {YEAR}, from its local history; slash commands are left out. Tokens add up every response in the session logs still on this computer, input, output and cache together.")
+    receipts.append(f"<b>Claude.</b> Prompts are what you typed into Claude Code in {YEAR}, from its local history and session logs (the larger count for each hour and folder, so none counts twice); slash commands are left out. Tokens add up every response in the session logs still on this computer, input, output and cache together.")
 add("dark", "none", f"""
   <h2 class="title rise" style="--i:0">The receipts</h2>
   <p>Every number here comes straight from the APIs, pulled {e(S["generated"])}. Times are in {e(S["timezone"])}.</p>

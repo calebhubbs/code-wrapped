@@ -32,7 +32,7 @@ missing source just drops its slides.
 | GitHub | `gh auth status` | `gh auth login` (the person runs it: suggest `! gh auth login`) |
 | GitLab | `glab auth status` | `glab auth login` |
 | Jira Cloud | `acli jira auth status` shows their site, or `JIRA_API_TOKEN` is set | `acli jira auth login --web` (the person runs it), or a token from https://id.atlassian.com/manage-profile/security/api-tokens |
-| Claude Code | `~/.claude/history.jsonl` exists | nothing to do; slides are skipped |
+| Claude Code | `~/.claude/history.jsonl` or session logs in `~/.claude/projects` exist | nothing to do; slides are skipped |
 
 Prefer `acli` when it's already logged in: there's no token to handle. If both
 are set, the token wins. With `acli`, each ticket is read one at a time, so a

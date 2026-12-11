@@ -224,12 +224,13 @@ def fetch_claude(cfg, year, tz):
     """Counts only. Prompt text never leaves this function."""
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     history = home / "history.jsonl"
-    if not history.exists():
-        print(f"  claude: no {history}, skipping")
+    if not history.exists() and not (home / "projects").exists():
+        print(f"  claude: no {history} or session logs, skipping")
         return None
     local_day = lambda ms: datetime.fromtimestamp(ms / 1000, tz)
     prompts, slash, days, hours, projects = 0, 0, Counter(), Counter(), Counter()
-    for line in open(history, errors="replace"):
+    hist, logged, seen_prompts = Counter(), Counter(), set()  # keyed (day, hour, folder)
+    for line in (open(history, errors="replace") if history.exists() else []):
         try:
             h = json.loads(line)
         except ValueError:
@@ -241,10 +242,28 @@ def fetch_claude(cfg, year, tz):
             slash += 1
             continue
         t = local_day(ts)
-        prompts += 1
-        days[t.date().isoformat()] += 1
-        hours[t.hour] += 1
-        projects[Path(h.get("project") or "unknown").name] += 1
+        hist[(t.date().isoformat(), t.hour, Path(h.get("project") or "unknown").name)] += 1
+
+    # The desktop app's Code tab doesn't write history.jsonl, so prompts are also read from the session logs.
+    def log_prompt(line):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            return
+        if d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta") or not d.get("timestamp") or d.get("uuid") in seen_prompts:
+            return
+        c = (d.get("message") or {}).get("content")
+        if isinstance(c, list):
+            if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+                return
+            c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+        c = c.strip() if isinstance(c, str) else ""
+        if not c or c[0] in "/<":  # slash commands and harness wrappers
+            return
+        seen_prompts.add(d.get("uuid"))
+        t = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone(tz)
+        if t.year == year:
+            logged[(t.date().isoformat(), t.hour, Path(d.get("cwd") or "unknown").name)] += 1
 
     # Tokens: every API response Claude Code logged in session transcripts still on disk.
     # Streamed responses repeat the same usage on several lines, so each message id counts once.
@@ -253,6 +272,8 @@ def fetch_claude(cfg, year, tz):
     for f in glob.glob(str(home / "projects" / "**" / "*.jsonl"), recursive=True):
         for line in open(f, errors="replace"):
             if '"usage"' not in line or '"assistant"' not in line:
+                if '"user"' in line:
+                    log_prompt(line)
                 continue
             try:
                 d = json.loads(line)
@@ -285,6 +306,11 @@ def fetch_claude(cfg, year, tz):
                 for k, ck in camel.items():
                     tokens[k] += usage.get(ck) or 0
             token_days |= {d["date"] for d in sc.get("dailyActivity", [])}
+    # A prompt can be in both sources; taking the larger count per day, hour and folder never counts one twice.
+    for k in set(hist) | set(logged):
+        n = max(hist[k], logged[k])
+        prompts += n; days[k[0]] += n; hours[k[1]] += n; projects[k[2]] += n
+    assert sum(hist.values()) <= prompts <= sum(hist.values()) + sum(logged.values())
     covered = sum(n for d, n in days.items() if d in token_days)
     print(f"  claude: {prompts} prompts, {sum(tokens.values()):,} tokens logged on {len(token_days)} days")
     return dict(prompts=prompts, slash_commands=slash, days=dict(days), hours={str(h): n for h, n in hours.items()},
