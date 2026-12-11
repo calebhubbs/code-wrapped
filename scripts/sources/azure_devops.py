@@ -8,15 +8,16 @@ from sources import common
 
 API = "api-version=7.1"
 PAGE_SIZE = 100
+CHUNK = 200  # the work items endpoint takes at most 200 ids per call
 STATE = {"completed": "merged", "abandoned": "closed", "active": "open"}
 APPROVED_VOTE = 5  # 10 = approved, 5 = approved with suggestions, 0 = no vote, negative = waiting or rejected
 
 
 def connect(cfg):
-    """(base URL, get) for the organization in config, authenticated with the personal access token."""
+    """(base URL, auth headers) for the organization in config, from the personal access token."""
     pat = common.need_env("AZURE_DEVOPS_PAT", "a personal access token with Code (Read) and Work Items (Read), from User settings")
     auth = {"Authorization": "Basic " + base64.b64encode(f":{pat}".encode()).decode()}
-    return f"https://dev.azure.com/{cfg['azure_devops']['organization']}", lambda url: common.http_json(url, auth)
+    return f"https://dev.azure.com/{cfg['azure_devops']['organization']}", auth
 
 
 def projects(cfg, base, get):
@@ -45,7 +46,8 @@ def web_url(base, p):
 
 
 def fetch_repos(cfg, year):
-    base, get = connect(cfg)
+    base, auth = connect(cfg)
+    get = lambda url: common.http_json(url, auth)
     me = get(f"{base}/_apis/connectionData")["authenticatedUser"]["id"]
     in_year = lambda iso: iso is not None and iso[:4] == str(year)
     mrs, reviews = [], []
@@ -73,3 +75,34 @@ def fetch_repos(cfg, year):
                                 when=min([c["publishedDate"] for c in said] or [p.get("closedDate") or p["creationDate"]])))
     print(f"  azure devops: {len(mrs)} PRs you opened, {len(reviews)} you reviewed")
     return dict(host="Azure DevOps", mrs=mrs, reviews=reviews, activity=[])
+
+
+def fetch_boards(cfg, year):
+    """Azure Boards work items assigned to you and closed in the year, and ones you created, as shared-shape Tickets."""
+    base, auth = connect(cfg)
+    get = lambda url: common.http_json(url, auth)
+    span = lambda field: f"[{field}] >= '{year}-01-01' AND [{field}] < '{year + 1}-01-01'"
+
+    def wiql(where):
+        found = common.http_json(f"{base}/_apis/wit/wiql?{API}", auth, "POST", {"query": f"SELECT [System.Id] FROM WorkItems WHERE {where}"})
+        return [w["id"] for w in found["workItems"]]
+
+    def items(ids, fields):
+        out = []
+        for i in range(0, len(ids), CHUNK):
+            out += get(f"{base}/_apis/wit/workitems?ids={','.join(map(str, ids[i:i + CHUNK]))}&fields={','.join(fields)}&{API}")["value"]
+        return out
+
+    fields = ["System.Title", "System.WorkItemType", "System.TeamProject", "System.CreatedDate",
+              "Microsoft.VSTS.Common.ClosedDate", "System.Parent"]
+    done_ids = wiql(f"[System.AssignedTo] = @Me AND {span('Microsoft.VSTS.Common.ClosedDate')}")
+    reported_ids = wiql(f"[System.CreatedBy] = @Me AND {span('System.CreatedDate')}")
+    found = {w["id"]: w["fields"] for w in items(sorted(set(done_ids) | set(reported_ids)), fields)}
+    parents = sorted({f["System.Parent"] for f in found.values() if f.get("System.Parent")})
+    parent_titles = {w["id"]: w["fields"]["System.Title"] for w in items(parents, ["System.Title"])}
+    ticket = lambda n: dict(source="Azure Boards", key=str(n), title=found[n]["System.Title"], type=found[n]["System.WorkItemType"],
+                            project=found[n]["System.TeamProject"], epic=parent_titles.get(found[n].get("System.Parent")),
+                            created=found[n]["System.CreatedDate"], resolved=found[n].get("Microsoft.VSTS.Common.ClosedDate"))
+    print(f"  azure boards: {len(done_ids)} done, {len(reported_ids)} you created")
+    return dict(source="Azure Boards", tickets=common.tickets_from([ticket(n) for n in done_ids], [ticket(n) for n in reported_ids]),
+                reported_available=True)

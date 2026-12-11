@@ -20,7 +20,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I leaves the script's own folder off the path
-from sources import ai, azure_devops, bitbucket, github, gitlab, jira  # noqa: E402
+from sources import ai, asana, azure_devops, bitbucket, github, gitlab, jira, linear, shortcut  # noqa: E402
 
 fetch_github, fetch_gitlab, fetch_jira = github.fetch_github, gitlab.fetch_gitlab, jira.fetch_jira
 fetch_claude, fetch_opencode, fetch_cursor = ai.fetch_claude, ai.fetch_opencode, ai.fetch_cursor
@@ -38,11 +38,15 @@ def main():
     steps = {"github": lambda: fetch_github(cfg, year), "gitlab": lambda: fetch_gitlab(cfg, year),
              "bitbucket": lambda: bitbucket.fetch_cloud(cfg, year), "bitbucket_server": lambda: bitbucket.fetch_server(cfg, year),
              "azure_devops": lambda: azure_devops.fetch_repos(cfg, year),
-             "jira": lambda: fetch_jira(cfg, year), "claude": lambda: fetch_claude(cfg, year, tz),
+             "jira": lambda: fetch_jira(cfg, year), "linear": lambda: linear.fetch(cfg, year),
+             "github_issues": lambda: github.fetch_issues(cfg, year), "azure_boards": lambda: azure_devops.fetch_boards(cfg, year),
+             "asana": lambda: asana.fetch(cfg, year), "shortcut": lambda: shortcut.fetch(cfg, year),
+             "claude": lambda: fetch_claude(cfg, year, tz),
              "opencode": lambda: fetch_opencode(cfg, year, tz), "cursor": lambda: fetch_cursor(cfg, year, tz, root)}
     wanted = set(a.only.split(",")) if a.only else set(steps)
     for name, step in steps.items():
-        enabled = cfg.get(name) not in (None, False)
+        # Azure Boards rides on the azure_devops section (same token), so it's switched on there; same rule as compute.turned_on.
+        enabled = (cfg.get("azure_devops") or {}).get("boards") if name == "azure_boards" else cfg.get(name) not in (None, False)
         if name not in wanted or not enabled:
             continue
         print(f"Fetching {name}…")

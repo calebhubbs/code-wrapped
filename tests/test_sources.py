@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from sources import azure_devops, bitbucket, common  # noqa: E402
+from sources import asana, azure_devops, bitbucket, common, github, linear, shortcut  # noqa: E402
 
 
 class FakeHttp:
@@ -160,6 +160,129 @@ class AzureDevOps(unittest.TestCase):
         with self.assertRaises(SystemExit) as stop:
             run_with([], {}, azure_devops.fetch_repos, self.CFG, 2026)
         self.assertIn("AZURE_DEVOPS_PAT", str(stop.exception))
+
+
+def done_and_reported(got):
+    """{key: (done, reported_by_me)} for a tracker's tickets."""
+    return {t["key"]: (t["done"], t["reported_by_me"]) for t in got["tickets"]}
+
+
+def linear_issue(key, completed=None, label=None):
+    return {"identifier": key, "title": f"Issue {key}", "createdAt": "2026-02-01T00:00:00Z", "completedAt": completed,
+            "labels": {"nodes": [{"name": label}] if label else []}, "team": {"name": "Platform"}, "project": {"name": "Q1 Launch"}}
+
+
+def linear_answer(url, body):
+    q, after = body["query"], body["variables"].get("after")
+    if "assignedIssues" in q:
+        page = ({"nodes": [linear_issue("ENG-1", "2026-02-03T00:00:00Z", "Bug")], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}
+                if after is None else {"nodes": [linear_issue("ENG-2", "2026-02-04T00:00:00Z")], "pageInfo": {"hasNextPage": False}})
+        return {"data": {"viewer": {"assignedIssues": page}}}
+    return {"data": {"viewer": {"createdIssues": {"nodes": [linear_issue("ENG-2"), linear_issue("ENG-9")], "pageInfo": {"hasNextPage": False}}}}}
+
+
+class Linear(unittest.TestCase):
+    def test_done_across_pages_and_reported_merged_by_key(self):
+        got, fake = run_with([("api.linear.app/graphql", linear_answer)], {"LINEAR_API_KEY": "k"}, linear.fetch, {"linear": {}}, 2026)
+        self.assertEqual(done_and_reported(got), {"ENG-1": (True, False), "ENG-2": (True, True), "ENG-9": (False, True)})
+        eng1 = got["tickets"][0]
+        self.assertEqual((eng1["type"], eng1["project"], eng1["epic"], eng1["resolved"]), ("Bug", "Platform", "Q1 Launch", "2026-02-03T00:00:00Z"))
+        self.assertEqual(got["tickets"][1]["type"], "Issue")
+        self.assertTrue(got["reported_available"])
+        self.assertTrue(all(method == "POST" for method, _, _ in fake.calls))
+
+    def test_missing_key_names_it(self):
+        with self.assertRaises(SystemExit) as stop:
+            run_with([], {}, linear.fetch, {"linear": {}}, 2026)
+        self.assertIn("LINEAR_API_KEY", str(stop.exception))
+
+
+def wi(n, closed=None, parent=None):
+    return {"id": n, "fields": {"System.Title": f"Item {n}", "System.WorkItemType": "User Story", "System.TeamProject": "Acme Web",
+                                "System.CreatedDate": "2026-02-01T00:00:00Z", "Microsoft.VSTS.Common.ClosedDate": closed,
+                                **({"System.Parent": parent} if parent else {})}}
+
+
+def wiql_answer(url, body):
+    return {"workItems": [{"id": 1}, {"id": 2}]} if "AssignedTo" in body["query"] else {"workItems": [{"id": 2}, {"id": 3}]}
+
+
+class AzureBoards(unittest.TestCase):
+    ROUTES = [
+        ("/_apis/wit/wiql", wiql_answer),
+        ("workitems?ids=1&", {"value": [wi(1, "2026-02-03T00:00:00Z", parent=50)]}),
+        ("workitems?ids=2&", {"value": [wi(2, "2026-02-04T00:00:00Z")]}),
+        ("workitems?ids=3&", {"value": [wi(3)]}),
+        ("workitems?ids=50&", {"value": [{"id": 50, "fields": {"System.Title": "Checkout epic"}}]}),
+    ]
+
+    def test_done_reported_and_parent_titles_in_chunks(self):
+        with mock.patch.object(azure_devops, "CHUNK", 1):
+            got, _ = run_with(self.ROUTES, {"AZURE_DEVOPS_PAT": "t"}, azure_devops.fetch_boards, {"azure_devops": {"organization": "acme", "boards": True}}, 2026)
+        self.assertEqual(done_and_reported(got), {"1": (True, False), "2": (True, True), "3": (False, True)})
+        one = got["tickets"][0]
+        self.assertEqual((one["source"], one["type"], one["project"], one["epic"]), ("Azure Boards", "User Story", "Acme Web", "Checkout epic"))
+
+
+class Asana(unittest.TestCase):
+    ROUTES = [
+        ("/users/me", {"data": {"gid": "u1", "workspaces": [{"gid": "w1", "name": "Acme"}]}}),
+        ("offset=o2", {"data": [{"gid": "t3", "name": "Old", "completed": True, "completed_at": "2025-12-30T00:00:00Z", "created_at": "2025-12-01T00:00:00Z",
+                                 "projects": [], "parent": None, "permalink_url": "u"}], "next_page": None}),
+        ("/tasks?", {"data": [{"gid": "t1", "name": "Ship it", "completed": True, "completed_at": "2026-02-03T00:00:00Z", "created_at": "2026-02-01T00:00:00Z",
+                               "projects": [{"name": "Launch"}], "parent": {"name": "Big rock"}, "permalink_url": "u"},
+                              {"gid": "t2", "name": "Open", "completed": False, "completed_at": None, "created_at": "2026-02-01T00:00:00Z",
+                               "projects": [], "parent": None, "permalink_url": "u"}],
+                     "next_page": {"offset": "o2", "uri": "https://app.asana.com/api/1.0/tasks?offset=o2"}}),
+    ]
+
+    def test_only_tasks_completed_in_the_year_and_reported_unknown(self):
+        got, _ = run_with(self.ROUTES, {"ASANA_TOKEN": "t"}, asana.fetch, {"asana": {}}, 2026)
+        self.assertEqual(done_and_reported(got), {"t1": (True, False)})
+        t = got["tickets"][0]
+        self.assertEqual((t["type"], t["project"], t["epic"]), ("Task", "Launch", "Big rock"))
+        self.assertIs(got["reported_available"], False)
+
+
+def story(n, completed=None, epic=None, group=None):
+    return {"id": n, "name": f"Story {n}", "story_type": "feature", "epic_id": epic, "group_id": group, "created_at": "2026-02-01T00:00:00Z",
+            "completed_at": completed, "completed": completed is not None, "app_url": f"https://app.shortcut.com/s/{n}"}
+
+
+class Shortcut(unittest.TestCase):
+    ROUTES = [
+        ("/member", {"id": "m1"}),
+        ("/stories/search", lambda url, body: [story(1, "2026-02-03T00:00:00Z", epic=7, group="g1")] if "owner_id" in body else [story(1, "2026-02-03T00:00:00Z", epic=7, group="g1"), story(2)]),
+        ("/epics", [{"id": 7, "name": "Onboarding"}]),
+        ("/groups", [{"id": "g1", "name": "Growth"}]),
+    ]
+
+    def test_done_reported_epic_and_team_names(self):
+        got, _ = run_with(self.ROUTES, {"SHORTCUT_API_TOKEN": "t"}, shortcut.fetch, {"shortcut": {}}, 2026)
+        self.assertEqual(done_and_reported(got), {"1": (True, True), "2": (False, True)})
+        one = got["tickets"][0]
+        self.assertEqual((one["type"], one["project"], one["epic"]), ("feature", "Growth", "Onboarding"))
+
+
+class GitHubIssues(unittest.TestCase):
+    def test_closed_as_completed_counts_not_planned_does_not(self):
+        def gh(cmd):
+            q = next(a[2:] for a in cmd if a.startswith("q="))
+            if "assignee:me" in q and "2026-02" in q:
+                nodes = [{"number": 1, "title": "Done", "url": "https://github.com/acme/web/issues/1", "createdAt": "2026-01-20T00:00:00Z",
+                          "closedAt": "2026-02-02T00:00:00Z", "stateReason": "COMPLETED", "repository": {"nameWithOwner": "acme/web"},
+                          "milestone": {"title": "v2"}},
+                         {"number": 2, "title": "Nope", "url": "https://github.com/acme/web/issues/2", "createdAt": "2026-01-20T00:00:00Z",
+                          "closedAt": "2026-02-02T00:00:00Z", "stateReason": "NOT_PLANNED", "repository": {"nameWithOwner": "acme/web"}, "milestone": None}]
+            else:
+                nodes = []
+            return {"data": {"search": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}
+
+        with mock.patch.object(common, "run_json", gh):
+            got = github.fetch_issues({"github": {"orgs": ["acme"], "login": "me"}, "github_issues": True}, 2026)
+        self.assertEqual(done_and_reported(got), {"https://github.com/acme/web/issues/1": (True, False)})
+        t = got["tickets"][0]
+        self.assertEqual((t["source"], t["type"], t["project"], t["epic"]), ("GitHub Issues", "Issue", "web", "v2"))
 
 
 if __name__ == "__main__":

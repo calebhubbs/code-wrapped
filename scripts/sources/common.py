@@ -58,3 +58,12 @@ def page_through(first_url, get, items_of, next_of):
         out += items_of(page)
         url = next_of(page)
     return out
+
+
+def tickets_from(done, reported):
+    """One shared-shape Ticket per key. `done` holds tickets assigned to you and finished in the year; `reported` holds
+    ones you wrote. A ticket in both counts as done and as written by you."""
+    by_key = {t["key"]: t | {"done": True, "reported_by_me": False} for t in done}
+    for t in reported:
+        by_key.setdefault(t["key"], t | {"done": False, "resolved": None})["reported_by_me"] = True
+    return list(by_key.values())
