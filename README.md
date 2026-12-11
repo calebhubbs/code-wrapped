@@ -28,7 +28,7 @@ You need Python 3.9+ and at least one of:
 
 Optional:
 
-- **Jira Cloud**: `export JIRA_API_TOKEN=...` ([create one](https://id.atlassian.com/manage-profile/security/api-tokens))
+- **Jira Cloud**: the [`acli`](https://developer.atlassian.com/cloud/acli/guides/install-acli/) CLI logged in to your site (`acli jira auth login --web`), or `export JIRA_API_TOKEN=...` ([create one](https://id.atlassian.com/manage-profile/security/api-tokens)). The token is used if both are set.
 - **Claude Code**: read from `~/.claude` on your machine; nothing is uploaded
 
 ```bash
