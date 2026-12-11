@@ -184,7 +184,9 @@ a{color:inherit}
 .card-grid ol li{overflow-wrap:anywhere}
 .card-grid b{font-family:Archivo,sans-serif;font-stretch:112%;font-weight:800;font-size:min(7cqw,30px)}
 .card-foot{display:flex;justify-content:space-between;padding:14px 20px 18px;font-family:Archivo,sans-serif;font-weight:800;font-size:14px}
-.share{align-self:center;min-height:52px;padding:0 30px;border:0;border-radius:99px;background:#fff;color:#111;font:700 18px Figtree,sans-serif;cursor:pointer}
+.share{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border:0;border-radius:99px;background:#fff;color:#111;font:700 16px Figtree,sans-serif;text-decoration:none;cursor:pointer}
+.share.alt{background:#ffffff1f;color:#fff}
+.share-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
 
 .receipts{margin:0;padding-left:18px;display:grid;gap:10px;color:#ddd;font-size:15px}
 .receipts b{color:#fff}
@@ -297,7 +299,61 @@ button:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
     catch { copy.textContent = 'Copy blocked here'; }
     setTimeout(() => copy.textContent = 'Copy summary', 1800);
   });
+  const shareImg = document.getElementById('share-img');
+  if (shareImg) {
+    const data = JSON.parse(document.getElementById('share-data').textContent);
+    // Drawn ahead of the tap: phones only allow the share sheet right after a tap, so there's no time to draw then.
+    let image = null;
+    const ready = () => image ??= drawStory(data);
+    document.fonts.ready.then(() => setTimeout(ready, 1500));
+    shareImg.addEventListener('click', async () => {
+      const label = shareImg.textContent;
+      const file = new File([await ready()], `wrapped-${data.year}.png`, {type: 'image/png'});
+      const save = () => {
+        const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(file), download: file.name});
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        shareImg.textContent = 'Saved';
+      };
+      if (!navigator.canShare?.({files: [file]})) save();
+      else await navigator.share({files: [file], title: `${data.name}'s ${data.year} Wrapped`})
+        .catch(err => err.name === 'AbortError' || save());  // AbortError: they closed the share sheet; anything else, save instead
+      setTimeout(() => shareImg.textContent = label, 1800);
+    });
+  }
   show(0);
+}
+
+/* The 1080x1920 story image for Instagram, Facebook and the rest: same palette and type as the page. */
+async function drawStory(data) {
+  await Promise.all([document.fonts.load('900 100px Archivo'), document.fonts.load('800 60px Archivo'), document.fonts.load('600 40px Figtree')]);
+  const W = 1080, H = 1920, c = Object.assign(document.createElement('canvas'), {width: W, height: H}), g = c.getContext('2d');
+  g.fillStyle = '#1b1b1b'; g.fillRect(0, 0, W, H);
+  // The cover's iridescent ring: the same gradient stops as .ring, squashed into an ellipse.
+  g.save(); g.translate(W / 2, 700); g.scale(1, 0.82);
+  const ring = g.createRadialGradient(0, 0, 0, 0, 0, 740);
+  [[0.52, '#9c8bff00'], [0.57, '#9c8bff'], [0.61, '#8ff3ff'], [0.65, '#3a7bea'], [0.70, '#2fb24c'], [0.76, '#e8473b'], [0.86, '#e8473b00']]
+    .forEach(([at, color]) => ring.addColorStop(at, color));
+  g.fillStyle = ring; g.globalAlpha = 0.9; g.fillRect(-W, -H, 2 * W, 2 * H); g.restore();
+  if ('fontStretch' in g) g.fontStretch = 'semi-expanded';
+  const text = (str, x, y, size, weight, family, color = '#fff', align = 'center', maxWidth = W - 160) => {
+    g.font = `${weight} ${size}px ${family}`;
+    while (g.measureText(str).width > maxWidth && size > 20) g.font = `${weight} ${size -= 4}px ${family}`;  // shrink to fit
+    g.fillStyle = color; g.textAlign = align; g.fillText(str, x, y);
+  };
+  text(`${data.year} WRAPPED`, W / 2, 190, 52, 800, 'Archivo');
+  text(data.name, W / 2, 270, 44, 600, 'Figtree', '#ddd');
+  text('ENGINEERING STATUS', W / 2, 650, 40, 800, 'Archivo', '#ddd');
+  text(data.status, W / 2, 780, 120, 900, 'Archivo', '#fff', 'center', W - 200);
+  data.stats.forEach(([label, value], i) => {
+    const x = i % 2 ? 600 : 120, y = 1240 + Math.floor(i / 2) * 230;
+    text(label, x, y, 38, 600, 'Figtree', '#ddd', 'left', 400);
+    text(Number(value).toLocaleString('en-US'), x, y + 100, 96, 900, 'Archivo', '#fff', 'left', 400);
+  });
+  text('Top repos', 120, 1720, 38, 600, 'Figtree', '#ddd', 'left');
+  text(data.repos.map((r, i) => `${i + 1}. ${r}`).join('   '), 120, 1785, 46, 800, 'Archivo', '#fff', 'left');
+  text('Made with Code Wrapped', W / 2, 1880, 30, 600, 'Figtree', '#fff9');
+  return new Promise(done => c.toBlob(done, 'image/png'));
 }
 </script>
 </body>

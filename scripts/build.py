@@ -6,7 +6,7 @@ is missing (no Jira, no reviews, no Claude Code) are left out.
 
 Usage: python3 build.py [--dir FOLDER]
 """
-import argparse, json
+import argparse, json, urllib.parse
 from html import escape as e
 from pathlib import Path
 
@@ -367,6 +367,12 @@ cells += [("Tickets done", tix["resolved"])] if tix else []
 cells += [(f"{ai_name.removesuffix(' agents')} prompts", ai["prompts"])] if ai else []
 if len(cells) % 2:
     cells.append(("Active days", t["active_days"]))  # fills the two-column grid's empty spot
+# The share image (drawn by drawStory in template.html) and the X post reuse the card's numbers.
+share_stats = cells[:4]
+lower = lambda label: label if label[:2].isupper() else label.lower()  # "PRs merged" stays, "Lines written" -> "lines written"
+x_post = (f"My {YEAR} Wrapped: " + ", ".join(f"{n(v)} {lower(k)}" for k, v in share_stats) + f". Engineering status: {status}.")[:270]
+share_data = dict(name=NAME, year=YEAR, status=status, stats=share_stats, repos=[label(r["repo"]) for r in rep["top"][:3]])
+share_json = json.dumps(share_data).replace("</", "<\\/")  # a name containing </script> must not end the tag early
 second_list = (("Top features", [k for k, _ in S["scopes"][:5]]) if len(S["scopes"]) >= 3
                else ("Top people reviewed", [k for k, _ in rv["top_people"]]) if rv["top_people"] else ("Kinds of work", [k for k, _ in S["types"][:5]]))
 add("salmon", "none", f"""
@@ -380,7 +386,12 @@ add("salmon", "none", f"""
     </div>
     <div class="card-foot"><span>{e(NAME)}</span><span>{e(status.upper())}</span></div>
   </div>
-  <button id="copy" class="share" type="button" data-text="{e(summary_text)}">Copy summary</button>""", "scrolly")
+  <div class="share-row rise" style="--i:2">
+    <button id="share-img" class="share" type="button">Share image</button>
+    <a id="share-x" class="share alt" href="https://x.com/intent/post?text={e(urllib.parse.quote(x_post))}" target="_blank" rel="noopener">Post on X</a>
+    <button id="copy" class="share alt" type="button" data-text="{e(summary_text)}">Copy summary</button>
+  </div>
+  <script type="application/json" id="share-data">{share_json}</script>""", "scrolly")
 
 sc = S["scope"]
 scope_bits = ([f"GitHub repos in {e(', '.join(sc['github_orgs']))}" if sc["github_orgs"] else "all your GitHub repos"] if "GitHub" in S["hosts"] else []) \

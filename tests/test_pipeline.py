@@ -1,5 +1,5 @@
 """End-to-end checks: synthetic raw/ data in a temp folder, then compute.py and build.py as a person runs them."""
-import json, subprocess, sys, tempfile, unittest
+import json, re, subprocess, sys, tempfile, unittest, urllib.parse
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -106,6 +106,27 @@ class AiTools(unittest.TestCase):
         self.assertIn("You and Codex", html)
         self.assertNotIn("slash commands, not counted", html)
         self.assertIsNone(stats["ai_tokens"])
+
+
+class Sharing(unittest.TestCase):
+    def test_summary_slide_carries_share_data_and_an_x_post(self):
+        _, html = run({"github": {"orgs": []}, "claude": True}, {"github": GITHUB, "claude": CLAUDE})
+        blob = re.search(r'<script type="application/json" id="share-data">(.*?)</script>', html, re.S)
+        data = json.loads(blob.group(1))
+        self.assertEqual((data["name"], data["year"]), ("Ada Lovelace", 2026))
+        self.assertEqual(len(data["stats"]), 4)
+        self.assertEqual(data["stats"][0], ["PRs merged", 2])
+        self.assertTrue(data["status"])
+        self.assertIn('id="share-img"', html)
+        post = re.search(r'id="share-x"[^>]*href="https://x.com/intent/post\?text=([^"]+)"', html)
+        text = urllib.parse.unquote(post.group(1))
+        self.assertLessEqual(len(text), 270)
+        self.assertIn("2 PRs merged", text)
+
+    def test_share_data_cannot_close_its_script_tag(self):
+        _, html = run({"name": "</script><b>x", "github": {"orgs": []}}, {"github": GITHUB})
+        blob = re.search(r'<script type="application/json" id="share-data">(.*?)</script>', html, re.S)
+        self.assertEqual(json.loads(blob.group(1))["name"], "</script><b>x")
 
 
 if __name__ == "__main__":
