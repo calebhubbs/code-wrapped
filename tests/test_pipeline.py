@@ -130,9 +130,12 @@ class Sharing(unittest.TestCase):
 
 
 class TopBar(unittest.TestCase):
-    def test_mark_is_a_four_bar_equalizer(self):
+    def test_mark_is_the_ring_logo(self):
         _, html = run({"github": {"orgs": []}}, {"github": GITHUB})
-        self.assertIn('<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>', html)
+        mark = re.search(r'<span class="mark">(.*?)</span>', html, re.S).group(1)
+        self.assertIn('<svg class="ring-logo"', mark)
+        self.assertIn("2026 Wrapped", mark)
+        self.assertNotIn('class="eq"', html)
 
 
 if __name__ == "__main__":

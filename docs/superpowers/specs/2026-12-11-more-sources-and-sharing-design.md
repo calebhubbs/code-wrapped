@@ -138,9 +138,12 @@ falling back to download), **Post on X** (intent URL with the summary text),
 
 ### Mark
 
-The top-bar glyph becomes a small "commit equalizer": four rounded bars in the
-palette colors bouncing like an audio visualizer (scaleY animation, staggered),
-a nod to both a music recap and a contribution graph. Static under reduced motion.
+The top-bar glyph is the Code Wrapped ring logo from the owner's "Code Wrapped Icon"
+design: a code tag threaded through the cover's iridescent ring, with a spark that
+travels round it (still under reduced motion). The same logo heads the share image.
+(Changed from a four-bar "commit equalizer" at the owner's request, 2026-12-11.)
+The repo's GitHub social preview is that design's "Social preview: ring" board,
+saved as docs/social-preview.png.
 
 ### Config additions
 

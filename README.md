@@ -1,5 +1,7 @@
 # Code Wrapped
 
+![Code Wrapped: your year in code as a swipeable, animated story](docs/social-preview.png)
+
 Your year in code as a swipeable, animated story: merge requests merged, lines
 written, your biggest and smallest MRs, top repos, the code reviews you gave,
 tickets closed, your working hours, the prompts you typed and the AI tokens you
