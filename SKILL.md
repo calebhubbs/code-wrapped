@@ -1,6 +1,6 @@
 ---
 name: code-wrapped
-description: Build a swipeable, animated "year in review" page of an engineer's work, in the style of a music streaming year-end recap — merge requests or pull requests merged, lines written, MR sizes, top repos, code reviews given, Jira tickets, working hours, Claude Code prompts and tokens, and an engineering status. Use when someone asks for their wrapped, year in review, year in code, annual engineering recap or stats from GitHub, GitLab, Jira or Claude Code.
+description: Build a swipeable, animated "year in review" page of an engineer's work, in the style of a music streaming year-end recap — merge requests or pull requests merged, lines written, MR sizes, top repos, code reviews given, Jira tickets, working hours, Claude Code prompts, AI tokens across Claude Code, Cursor and OpenCode, and an engineering status. Use when someone asks for their wrapped, year in review, year in code, annual engineering recap or stats from GitHub, GitLab, Jira, Claude Code, Cursor or OpenCode.
 ---
 
 # Code Wrapped
@@ -33,6 +33,8 @@ missing source just drops its slides.
 | GitLab | `glab auth status` | `glab auth login` |
 | Jira Cloud | `acli jira auth status` shows their site, or `JIRA_API_TOKEN` is set | `acli jira auth login --web` (the person runs it), or a token from https://id.atlassian.com/manage-profile/security/api-tokens |
 | Claude Code | `~/.claude/history.jsonl` exists | nothing to do; slides are skipped |
+| OpenCode | `~/.local/share/opencode/opencode.db` exists | nothing to do; it's left out of the token total |
+| Cursor | `/Applications/Cursor.app` or `~/.cursor` exists | Cursor keeps no token counts on disk. The person exports them: https://cursor.com/dashboard, Usage (not Analytics: that export has no tokens), range = the whole year, Export CSV, saved in the working folder as `cursor-usage*.csv` |
 
 Prefer `acli` when it's already logged in: there's no token to handle. If both
 are set, the token wins. With `acli`, each ticket is read one at a time, so a
@@ -51,6 +53,8 @@ round of questions:
 - `exclude`: words that drop matching repos, MR titles and Claude project folders (side projects, a repo they don't want shown).
 - `jira.site` if they use Jira Cloud (`acli jira auth status` shows it), plus `jira.email` for the token method.
 - `company` (optional) appears on the cover.
+- `opencode: true` and `cursor: true` add those agents' tokens to the token slide, next to Claude Code's.
+  `cursor.csv` takes another file name or glob; overlapping exports are fine, repeated rows count once.
 
 Optional polish, usually after a first look at the page:
 
@@ -100,7 +104,7 @@ Cover · first push of the year · MRs merged · lines written · repos · top r
 #1 repo card · busiest month · MR size · biggest MR · smallest MR · time to merge ·
 kinds of work · top features (scopes) · code review · who you reviewed most ·
 deepest review · Jira tickets · top epics · working hours · active days ·
-Claude prompts · Claude tokens · engineering status · summary card · receipts.
+Claude prompts · AI tokens (every agent added together) · engineering status · summary card · receipts.
 
 The **engineering status** is the first of these whose rule the numbers meet,
 checked in this order (rules are in `build.py`, `STATUSES`):
