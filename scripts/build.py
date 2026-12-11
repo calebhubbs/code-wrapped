@@ -373,14 +373,15 @@ lower = lambda label: label if label[:2].isupper() else label.lower()  # "PRs me
 x_post = (f"My {YEAR} Wrapped: " + ", ".join(f"{n(v)} {lower(k)}" for k, v in share_stats) + f". Engineering status: {status}.")[:270]
 share_data = dict(name=NAME, year=YEAR, status=status, stats=share_stats, repos=[label(r["repo"]) for r in rep["top"][:3]])
 share_json = json.dumps(share_data).replace("</", "<\\/")  # a name containing </script> must not end the tag early
-second_list = (("Top features", [k for k, _ in S["scopes"][:5]]) if len(S["scopes"]) >= 3
-               else ("Top people reviewed", [k for k, _ in rv["top_people"]]) if rv["top_people"] else ("Kinds of work", [k for k, _ in S["types"][:5]]))
+# Top three, not five: the card has to fit one phone screen along with the share buttons.
+second_list = (("Top features", [k for k, _ in S["scopes"][:3]]) if len(S["scopes"]) >= 3
+               else ("Top people reviewed", [k for k, _ in rv["top_people"][:3]]) if rv["top_people"] else ("Kinds of work", [k for k, _ in S["types"][:3]]))
 add("salmon", "none", f"""
   <h2 class="title center rise" style="--i:0">Your year in code</h2>
   <div class="card rise" style="--i:1">
     <div class="card-art"><div class="disc small-disc"><span>{YEAR}</span></div></div>
     <div class="card-grid">
-      <div><small>Top repos</small><ol>{"".join(f"<li>{e(label(r['repo']))}</li>" for r in rep["top"])}</ol></div>
+      <div><small>Top repos</small><ol>{"".join(f"<li>{e(label(r['repo']))}</li>" for r in rep["top"][:3])}</ol></div>
       <div><small>{e(second_list[0])}</small><ol>{"".join(f"<li>{e(k)}</li>" for k in second_list[1])}</ol></div>
       {"".join(f"<div><small>{e(k)}</small><b>{n(v)}</b></div>" for k, v in cells)}
     </div>
@@ -389,7 +390,7 @@ add("salmon", "none", f"""
   <div class="share-row rise" style="--i:2">
     <button id="share-img" class="share" type="button">Share image</button>
     <a id="share-x" class="share alt" href="https://x.com/intent/post?text={e(urllib.parse.quote(x_post))}" target="_blank" rel="noopener">Post on X</a>
-    <button id="copy" class="share alt" type="button" data-text="{e(summary_text)}">Copy summary</button>
+    <button id="copy" class="share alt" type="button" data-text="{e(summary_text)}">Copy text</button>
   </div>
   <script type="application/json" id="share-data">{share_json}</script>""", "scrolly")
 

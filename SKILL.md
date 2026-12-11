@@ -125,7 +125,7 @@ error, it says what to fix: do that and re-run. Don't patch around it.
 - If you can publish pages (for example as a Claude artifact), offer to. It starts private.
 - The summary slide has **Share image** (a 1080×1920 story picture for Instagram,
   Facebook, LinkedIn and the rest, through the phone's share sheet; on a computer it
-  downloads), **Post on X**, and **Copy summary**.
+  downloads), **Post on X**, and **Copy text** (the summary as plain text).
 - Remind them the page shows teammates' names and MR titles before they share it.
 - Claude token counts only include session logs still on disk. Claude Code deletes
   them after 30 days by default, so suggest adding `"cleanupPeriodDays": 400` to
