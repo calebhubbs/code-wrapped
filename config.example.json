@@ -1,0 +1,14 @@
+{
+  "name": "Ada Lovelace",
+  "company": "Acme",
+  "year": 2026,
+  "timezone": "America/Chicago",
+  "exclude": ["sandbox", "my-side-project"],
+  "github": {"orgs": ["acme"]},
+  "gitlab": {"host": "gitlab.com", "groups": ["acme/web", "acme/mobile"]},
+  "jira": {"site": "acme.atlassian.net", "email": "ada@acme.com"},
+  "claude": true,
+  "repo_labels": {"infrastructure": "web infra"},
+  "aliases": {"adalogin": "Ada Lovelace"},
+  "bots": ["acme-release-bot"]
+}

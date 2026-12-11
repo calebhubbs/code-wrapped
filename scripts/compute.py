@@ -1,0 +1,315 @@
+"""Turn raw/*.json (from fetch.py) into stats.json (read by build.py).
+
+Every number on the page is computed here, and the self-checks at the bottom
+must pass before stats.json is written. Sources that weren't fetched come out
+as null and their slides are skipped.
+
+Usage: python3 compute.py [--dir FOLDER]
+"""
+import argparse, json, re, statistics as st, collections as C
+from datetime import datetime, timedelta, date
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("--dir", default=".", help="folder holding config.json and raw/ (default: here)")
+ROOT = Path(ap.parse_args().dir)
+cfg = json.load(open(ROOT / "config.json"))
+YEAR = int(cfg.get("year") or date.today().year)
+TZ = ZoneInfo(cfg.get("timezone") or "UTC")
+raw = lambda name: json.load(open(ROOT / "raw" / f"{name}.json")) if (ROOT / "raw" / f"{name}.json").exists() else None
+GH, GL, JIRA, CLAUDE = raw("github"), raw("gitlab"), raw("jira"), raw("claude")
+if not (GH or GL):
+    raise SystemExit("No GitHub or GitLab data in raw/. Run fetch.py first; the page needs at least one of them.")
+
+EXCLUDE = [x.lower() for x in cfg.get("exclude", [])]
+GH_ORGS = [o.lower() + "/" for o in (cfg.get("github") or {}).get("orgs") or []]
+GL_GROUPS = [g.lower().rstrip("/") + "/" for g in (cfg.get("gitlab") or {}).get("groups") or []]
+ALIASES = cfg.get("aliases", {})  # login or username -> display name
+BOTS = {b.lower() for b in cfg.get("bots", [])} | {"dependabot", "renovate", "renovate-bot", "github-actions"}
+
+
+def local(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(TZ)
+
+
+def in_year(ts):
+    return ts is not None and local(ts).year == YEAR
+
+
+def excluded(path, title=""):
+    text = f"{path} {title or ''}".lower()
+    return any(x in text for x in EXCLUDE)
+
+
+def in_scope(path, prefixes):
+    return (not prefixes or any(path.lower().startswith(p) for p in prefixes)) and not excluded(path)
+
+
+def is_bot(user):
+    u = user.lower()
+    return u.endswith("[bot]") or u.endswith("-bot") or u.endswith("_bot") or u in BOTS
+
+
+def display_name(login, name):
+    name = ALIASES.get(login) or name or login
+    return name.title() if name.islower() else name  # "ada lovelace" -> "Ada Lovelace", but leave "DeShawn McRae" alone
+
+
+# ---------- authored MRs / PRs, normalised to one shape ----------
+mrs = []
+for m in (GL or {}).get("mrs", []):
+    path = m["project"]["fullPath"]
+    if not in_scope(path, GL_GROUPS) or excluded(path, m["title"]):
+        continue
+    d = m["diffStatsSummary"] or {"additions": 0, "deletions": 0, "fileCount": 0}
+    mrs.append(dict(host="GitLab", repo=path.split("/")[-1], path=path, title=m["title"], url=m["webUrl"],
+                    state=m["state"], created=m["createdAt"], merged=m["mergedAt"],
+                    add=d["additions"], dele=d["deletions"], files=d["fileCount"], commits=m["commitCount"] or 0))
+for p in (GH or {}).get("prs", []):
+    path = p["repository"]["nameWithOwner"]
+    if not in_scope(path, GH_ORGS) or excluded(path, p["title"]):
+        continue
+    state = "merged" if p["mergedAt"] else p["state"].lower()
+    mrs.append(dict(host="GitHub", repo=path.split("/")[-1], path=path, title=p["title"], url=p["url"],
+                    state=state, created=p["createdAt"], merged=p["mergedAt"],
+                    add=p["additions"], dele=p["deletions"], files=p["changedFiles"], commits=p["commits"]["totalCount"]))
+mrs = [m for m in mrs if in_year(m["created"])]
+for m in mrs:
+    m["size"] = m["add"] + m["dele"]
+merged = [m for m in mrs if m["state"] == "merged"]
+if not merged:
+    raise SystemExit(f"No merged MRs/PRs found for {YEAR} in scope. Check github.orgs / gitlab.groups / exclude in config.json.")
+
+# Size stats skip 0-line MRs: they change only binary files (images, fonts), so "0 lines" would misstate their size.
+sized = sorted([m for m in merged if m["size"] > 0], key=lambda m: m["size"])
+sizes = [m["size"] for m in sized]
+pick = lambda m: {k: m[k] for k in ("title", "repo", "url", "add", "dele", "files", "size", "host")} | {"merged": local(m["merged"]).strftime("%b %-d")}
+
+buckets = C.OrderedDict([("XS · under 10", 0), ("S · 10–99", 0), ("M · 100–499", 0), ("L · 500–999", 0), ("XL · 1,000+", 0)])
+for s in sizes:
+    key = list(buckets)[0 if s < 10 else 1 if s < 100 else 2 if s < 500 else 3 if s < 1000 else 4]
+    buckets[key] += 1
+
+hours_to_merge = sorted((local(m["merged"]) - local(m["created"])).total_seconds() / 3600 for m in merged)
+same_day = sum(1 for m in merged if local(m["merged"]).date() == local(m["created"]).date())
+
+# ---------- repos ----------
+repo_merged = C.Counter(m["repo"] for m in merged)
+repo_lines = C.Counter()
+for m in merged:
+    repo_lines[m["repo"]] += m["size"]
+projects = (GL or {}).get("projects", {})
+ev_path = lambda e: projects.get(str(e.get("project_id"))) or ""
+ev = [e for e in (GL or {}).get("events", []) if in_year(e["created_at"]) and ev_path(e) and in_scope(ev_path(e), GL_GROUPS)]
+pushes = [e for e in ev if e["action_name"] in ("pushed to", "pushed new")]
+pushed_repos = {ev_path(e).split("/")[-1] for e in pushes}
+all_repos = pushed_repos | {m["repo"] for m in mrs}  # same-named repos on two hosts count once
+
+top_repo = repo_merged.most_common(1)[0][0]
+top_repo_mrs = [m for m in merged if m["repo"] == top_repo]
+
+# ---------- kind of work (conventional-commit prefix in the title) ----------
+TYPE_NAMES = {"feat": "Features", "fix": "Fixes", "perf": "Performance", "refactor": "Refactors", "test": "Tests",
+              "chore": "Chores", "docs": "Docs", "ci": "CI / build", "build": "CI / build", "wip": "Work in progress",
+              "revert": "Reverts", "style": "Style"}
+TICKET = r"\[?[A-Z][A-Z0-9]+-\d+\]?:?\s*"
+
+
+def clean_title(title):
+    """The title a person would say out loud: no Draft:, ticket key or feat(scope): prefix."""
+    t = re.sub(r"^(Draft:\s*|WIP:\s*)+", "", title, flags=re.I).strip()
+    t = re.sub(r"^" + TICKET, "", t)
+    t = re.sub(r"^\w+(\([^)]*\))?!?:\s*", "", t)
+    t = re.sub(r"\s*" + TICKET + r"$", "", t)
+    return (t.strip() or title).replace(" -> ", " → ")
+
+
+def work_type(title):
+    t = re.sub(r"^(Draft:\s*)+", "", title, flags=re.I).strip()
+    t = re.sub(r"^" + TICKET, "", t)
+    m = re.match(r"^(\w+)(\([^)]*\))?!?:", t)
+    if m and m.group(1).lower() in TYPE_NAMES:
+        return TYPE_NAMES[m.group(1).lower()]
+    low = t.lower()
+    if re.search(r"\b(fix|bug|crash|broken)\b", low): return "Fixes"
+    if re.search(r"\b(test|spec)\b", low): return "Tests"
+    if re.search(r"\b(bump|upgrade|update|cleanup|clean up|remove|rm)\b", low): return "Chores"
+    return "Features"
+
+
+def scope(title):
+    t = re.sub(r"^(Draft:\s*)+", "", title, flags=re.I).strip()
+    m = re.match(r"^\w+\(([^)]+)\)!?:", t)
+    if not m or re.fullmatch(r"[A-Z]+-\d+", m.group(1)):
+        return None
+    return m.group(1).split(",")[0].strip().lower()
+
+
+types = C.Counter(work_type(m["title"]) for m in merged)
+scopes = C.Counter(s for s in (scope(m["title"]) for m in merged) if s)
+
+# ---------- code review of other people's work ----------
+reviewed = {}  # key -> {author, name, title, url, repo, approved, comments}
+me_gl = (GL or {}).get("username")
+mine_gl = {(m["project_id"], m["iid"]) for m in (GL or {}).get("rest_authored", [])}
+others = {(m["project_id"], m["iid"]): m for m in (GL or {}).get("others", [])}
+for e in ev:
+    if e["action_name"] == "approved" and e.get("target_type") == "MergeRequest":
+        k, kind = (e["project_id"], e["target_iid"]), "approved"
+    elif e["action_name"] == "commented on" and (e.get("note") or {}).get("noteable_type") == "MergeRequest":
+        k, kind = (e["project_id"], e["note"]["noteable_iid"]), "comment"
+    else:
+        continue
+    if k in mine_gl or k not in others or others[k]["author"]["username"] == me_gl:
+        continue
+    o = others[k]
+    r = reviewed.setdefault(("gl",) + k, dict(author=o["author"]["username"], name=display_name(o["author"]["username"], o["author"]["name"]),
+                                             title=o["title"], url=o["web_url"], repo=o["references"]["full"].split("!")[0].split("/")[-1],
+                                             approved=False, comments=0))
+    if kind == "approved": r["approved"] = True
+    else: r["comments"] += 1
+
+me_gh = (GH or {}).get("login")
+gh_rev = [p for p in (GH or {}).get("reviewed", []) if p.get("author") and in_scope(p["repository"]["nameWithOwner"], GH_ORGS)]
+for p in gh_rev:
+    if p["author"]["login"] == me_gh or not in_year(p["createdAt"]):
+        continue
+    nodes = (p.get("reviews") or {}).get("nodes", [])
+    login = p["author"]["login"]
+    r = reviewed.setdefault(("gh", p["url"]), dict(author=login, name=display_name(login, GH["names"].get(login)), title=p["title"],
+                                                   url=p["url"], repo=p["repository"]["nameWithOwner"].split("/")[-1],
+                                                   approved=False, comments=0))
+    r["approved"] |= any(n["state"] == "APPROVED" for n in nodes)
+    # A review's inline comments count once each; a review with no inline comments counts as one comment.
+    r["comments"] += sum(n["comments"]["totalCount"] or (n["state"] in ("COMMENTED", "CHANGES_REQUESTED")) for n in nodes)
+    if not nodes:
+        r["comments"] += 1  # found through commenter:, so there's at least one comment
+human = {k: v for k, v in reviewed.items() if not is_bot(v["author"])}
+bots = {k: v for k, v in reviewed.items() if is_bot(v["author"])}
+people = C.Counter(v["name"] for v in human.values())
+most_discussed = max(human.values(), key=lambda v: v["comments"]) if human else None
+
+# ---------- time ----------
+stamps = [local(e["created_at"]) for e in ev]
+stamps += [local(m["created"]) for m in mrs if m["host"] == "GitHub"]
+stamps += [local(m["merged"]) for m in merged if m["host"] == "GitHub"]
+for p in gh_rev:
+    for r in (p.get("reviews") or {}).get("nodes", []):
+        if r["submittedAt"] and in_year(r["submittedAt"]):
+            stamps.append(local(r["submittedAt"]))
+stamps = [s for s in stamps if s.year == YEAR]
+hours = C.Counter(s.hour for s in stamps)
+dows = C.Counter(s.strftime("%A") for s in stamps)
+days = sorted({s.date() for s in stamps})
+# Workday streak: weekends don't break it, a missed weekday does.
+wk = [d for d in days if d.weekday() < 5]
+wstreak = wbest = 1
+wbest_end = wk[0] if wk else days[0]
+for a, b in zip(wk, wk[1:]):
+    gap = sum(1 for i in range(1, (b - a).days) if (a + timedelta(i)).weekday() < 5)
+    wstreak = wstreak + 1 if gap == 0 else 1
+    if wstreak > wbest:
+        wbest, wbest_end = wstreak, b
+late = [s for s in stamps if s.hour >= 21 or s.hour < 5]
+weekend = [s for s in stamps if s.weekday() >= 5]
+month_merged = C.Counter(local(m["merged"]).month for m in merged)
+day_merged = C.Counter(local(m["merged"]).date() for m in merged)
+best_day, best_day_n = day_merged.most_common(1)[0]
+best_month, best_month_n = month_merged.most_common(1)[0]
+best_month_mrs = [m for m in merged if local(m["merged"]).month == best_month]
+bm_repo, bm_repo_n = C.Counter(m["repo"] for m in best_month_mrs).most_common(1)[0]
+bm_repo_first = min(local(m["merged"]) for m in merged if m["repo"] == bm_repo)
+
+# The year's opening move: first GitLab push if there is one (GitHub keeps no push history), else the first MR opened.
+if pushes:
+    fp = min(pushes, key=lambda e: e["created_at"])
+    t = local(fp["created_at"])
+    first = dict(kind="push", when=t.strftime("%B %-d"), time=t.strftime("%-I:%M %p"), repo=ev_path(fp).split("/")[-1],
+                 ref=(fp.get("push_data") or {}).get("ref"), title=(fp.get("push_data") or {}).get("commit_title"))
+else:
+    fm = min(mrs, key=lambda m: m["created"])
+    t = local(fm["created"])
+    first = dict(kind="mr", when=t.strftime("%B %-d"), time=t.strftime("%-I:%M %p"), repo=fm["repo"], ref=None, title=fm["title"])
+
+# ---------- Jira ----------
+jira = None
+if JIRA:
+    f = lambda i, k: i["fields"].get(k)
+    resolved = [i for i in JIRA["done"] if in_year(f(i, "resolutiondate")) and f(i, "status")["statusCategory"]["key"] == "done"]
+    reported = [i for i in JIRA["reported"] if in_year(f(i, "created"))]
+    cycle = sorted((local(f(i, "resolutiondate")) - local(f(i, "created"))).days for i in resolved)
+    epics = C.Counter((f(i, "parent") or {}).get("fields", {}).get("summary") for i in resolved if f(i, "parent"))
+    jira = dict(resolved=len(resolved), reported=len(reported),
+                types=C.Counter(f(i, "issuetype")["name"] for i in resolved).most_common(),
+                projects=C.Counter(f(i, "project")["name"] for i in resolved).most_common(),
+                epics=epics.most_common(5), median_cycle_days=st.median(cycle) if cycle else None)
+
+# ---------- Claude Code ----------
+claude = None
+if CLAUDE and CLAUDE["prompts"]:
+    cdays = CLAUDE["days"]
+    busiest = max(cdays, key=cdays.get)
+    claude = dict(prompts=CLAUDE["prompts"], slash_commands=CLAUDE["slash_commands"], active_days=len(cdays),
+                  busiest_day=date.fromisoformat(busiest).strftime("%A, %B %-d"), busiest_day_n=cdays[busiest],
+                  projects=[(p, c) for p, c in CLAUDE["projects"] if not excluded(p)][:5],
+                  tokens_total=sum(CLAUDE["tokens"].values()), tokens_out=CLAUDE["tokens"].get("output_tokens", 0),
+                  tokens=CLAUDE["tokens"], models=CLAUDE["models"][:3], token_days=CLAUDE["token_days"],
+                  sessions=CLAUDE["sessions"], prompt_coverage_pct=CLAUDE["prompt_coverage_pct"],
+                  per_merge=round(CLAUDE["prompts"] / len(merged), 1))
+
+uses_gitlab = any(m["host"] == "GitLab" for m in mrs)
+stats = dict(
+    year=YEAR, name=cfg["name"], company=cfg.get("company"), timezone=str(TZ),
+    term=dict(short="MR", long="merge request") if uses_gitlab else dict(short="PR", long="pull request"),
+    hosts=sorted({m["host"] for m in mrs}), generated=datetime.now(TZ).strftime("%b %-d, %Y %-I:%M %p %Z"),
+    scope=dict(github_orgs=(cfg.get("github") or {}).get("orgs") or [], gitlab_groups=(cfg.get("gitlab") or {}).get("groups") or [],
+               gitlab_host=(cfg.get("gitlab") or {}).get("host") or "gitlab.com", jira_site=(cfg.get("jira") or {}).get("site"),
+               exclude=cfg.get("exclude", [])),
+    repo_labels=cfg.get("repo_labels", {}),
+    mrs=dict(opened=len(mrs), merged=len(merged), closed=sum(1 for m in mrs if m["state"] == "closed"),
+             open=sum(1 for m in mrs if m["state"] in ("opened", "open")),
+             gitlab=sum(1 for m in merged if m["host"] == "GitLab"), github=sum(1 for m in merged if m["host"] == "GitHub"),
+             merge_rate=round(100 * len(merged) / len(mrs))),
+    lines=dict(added=sum(m["add"] for m in merged), deleted=sum(m["dele"] for m in merged),
+               files=sum(m["files"] for m in merged), commits=sum(m["commits"] for m in merged)),
+    size=dict(median=int(st.median(sizes)), mean=round(st.mean(sizes)), p90=sizes[int(len(sizes) * 0.9)],
+              biggest=pick(sized[-1]) | {"short_title": clean_title(sized[-1]["title"])},
+              smallest=[pick(m) for m in sized if m["size"] == sizes[0]][:5], smallest_n=sum(1 for s in sizes if s == sizes[0]),
+              runners_up=[pick(m) for m in sized[-4:-1][::-1]],
+              buckets=list(buckets.items()), under_100=round(100 * sum(1 for s in sizes if s < 100) / len(sizes)),
+              zero_line=sum(1 for m in merged if m["size"] == 0)),
+    merge_time=dict(median_hours=round(st.median(hours_to_merge), 1), same_day_pct=round(100 * same_day / len(merged))),
+    repos=dict(total=len(all_repos),
+               top=[dict(repo=r, merged=n, lines=repo_lines[r]) for r, n in repo_merged.most_common(5)],
+               top_repo=dict(name=top_repo, merged=len(top_repo_mrs), share=round(100 * len(top_repo_mrs) / len(merged)),
+                             lines=sum(m["size"] for m in top_repo_mrs))),
+    types=types.most_common(), scopes=scopes.most_common(8),
+    time=dict(peak_hour=hours.most_common(1)[0][0], hours=[hours.get(h, 0) for h in range(24)],
+              peak_day=dows.most_common(1)[0][0], active_days=len(days),
+              workday_streak=wbest, workday_streak_end=wbest_end.strftime("%b %-d"),
+              late_pct=round(100 * len(late) / len(stamps)), weekend_days=len({s.date() for s in weekend}),
+              events=len(stamps), first=first,
+              months=[month_merged.get(i, 0) for i in range(1, 13)],
+              best_month=datetime(YEAR, best_month, 1).strftime("%B"), best_month_n=best_month_n,
+              best_month_repo=dict(name=bm_repo, n=bm_repo_n,
+                                   arrived=bm_repo_first.strftime("%b %-d") if bm_repo_first.month == best_month else None),
+              best_day=best_day.strftime("%A, %B %-d"), best_day_n=best_day_n),
+    reviews=dict(humans=len(human), bots=len(bots), bot_names=[n for n, _ in C.Counter(v["author"] for v in bots.values()).most_common(3)],
+                 approved=sum(1 for v in human.values() if v["approved"]),
+                 comments=sum(v["comments"] for v in human.values()), people=len(people),
+                 top_people=people.most_common(5), ratio=round(len(human) / len(merged), 2),
+                 most_discussed=most_discussed and {k: most_discussed[k] for k in ("title", "name", "url", "comments")}),
+    jira=jira, claude=claude,
+)
+
+# Self-checks: totals that come from different paths must agree before anything is shown.
+assert stats["mrs"]["merged"] == stats["mrs"]["gitlab"] + stats["mrs"]["github"]
+assert sum(stats["time"]["months"]) == len(merged)
+assert sum(buckets.values()) == len(sizes) == len(merged) - stats["size"]["zero_line"]
+assert sum(n for _, n in stats["types"]) == len(merged)
+assert not any(excluded(m["path"], m["title"]) for m in mrs)
+assert stats["reviews"]["approved"] <= stats["reviews"]["humans"]
+json.dump(stats, open(ROOT / "stats.json", "w"), indent=1, default=str)
+print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "jira", "claude")}, indent=1, default=str))
+print("Wrote stats.json. Next: python3 build.py")

@@ -1,0 +1,8 @@
+# Personal data, in case someone runs the scripts inside this folder
+config.json
+raw/
+stats.json
+wrapped.html
+qa/
+__pycache__/
+.DS_Store

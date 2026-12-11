@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="claude:search" content="A year-in-review story for one engineer's year of work, styled like a music streaming year-end recap. Tap through full-screen slides of merge requests merged, lines written, MR sizes, top repos, code reviews given, Jira tickets closed and working hours. Dark grainy slides with iridescent glows and bold extended type, ending in a shareable summary card and a methods page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0b0b;--slide:#1b1b1b;--ink:#fff;--salmon:#f59b8f;--lav:#aaa6ff;--lime:#d0f56a;--teal:#5fd0d6;
+  --r:#e8473b;--g:#2fb24c;--bl:#3a7bea;--cy:#8ff3ff;--v:#9c8bff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Figtree,system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;overflow:hidden}
+#stage{position:relative;width:min(100%,480px);height:100%;background:var(--slide);overflow:hidden;container-type:size;isolation:isolate}
+@media (min-width:560px) and (min-height:720px){#stage{height:min(100% - 40px,940px);border-radius:28px;box-shadow:0 30px 80px #000a}}
+#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:5;opacity:.16;mix-blend-mode:overlay;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+#track{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+#track::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;height:100%;scroll-snap-align:start;scroll-snap-stop:always;position:relative;overflow:hidden;color:var(--c)}
+.in{position:relative;z-index:2;height:100%;overflow-y:auto;display:flex;flex-direction:column;justify-content:safe center;gap:14px;padding:84px 26px 96px;scrollbar-width:none}
+.in::-webkit-scrollbar{display:none}
+.in>*{flex-shrink:0}
+.bottom .in{justify-content:safe flex-end}
+.scrolly .in{justify-content:safe flex-start}
+.t-salmon{--c:var(--salmon)}.t-lav{--c:var(--lav)}.t-lime{--c:var(--lime)}.t-teal{--c:var(--teal)}.t-holo,.t-dark{--c:#fff}
+.t-lav{background:radial-gradient(120% 60% at 50% 115%,#4a3bc4 0%,#2a2366 35%,var(--slide) 70%)}
+
+h1,h2,h3{font-family:Archivo,system-ui,sans-serif;font-stretch:125%;font-weight:800;line-height:1.02;margin:0;letter-spacing:-.02em}
+h1{font-size:13cqw}
+.mega{font-size:min(26cqw,22cqh);letter-spacing:-.04em}
+.mega.long{font-size:min(15.5cqw,13cqh)}
+.mega small{font-size:.45em;margin-left:.08em}
+.huge{font-size:min(11.5cqw,9cqh)}
+.big{font-size:min(9.5cqw,7cqh)}
+.title{font-size:min(8cqw,6cqh)}
+h3{font-size:min(7cqw,5.4cqh);margin-top:-6px}
+p{margin:0;font-size:17px;max-width:60ch}
+p b{font-weight:700}
+.kicker{font-family:Archivo,sans-serif;font-stretch:125%;font-weight:600;font-size:min(6cqw,4.6cqh)}
+.sub{opacity:.75;font-size:15px;margin-top:-8px}
+.small{font-size:14px;opacity:.8}
+.center{text-align:center;align-self:center}
+.hint{opacity:.6;font-size:14px}
+.quote{font-family:Archivo,sans-serif;font-stretch:112%;font-weight:700;font-size:19px;color:#fff}
+.n{font-weight:inherit}
+a{color:inherit}
+.pill{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:99px;background:#fff;color:#111;font-weight:700;text-decoration:none;margin-top:4px}
+.plus{color:var(--lime)}.minus{color:var(--salmon)}
+
+.fx{position:absolute;inset:0;z-index:1;pointer-events:none}
+.b{position:absolute;display:block}
+/* Shapes are ellipses, not circles, so their rotation is visible. */
+.ring{width:150%;aspect-ratio:1/.82;left:-25%;top:4%;border-radius:50%;
+  background:radial-gradient(closest-side,transparent 52%,var(--v) 57%,var(--cy) 61%,var(--bl) 65%,var(--g) 70%,var(--r) 76%,#e8473b00 86%);opacity:.9}
+.cover .ring{top:2%}
+.mini{width:60%;opacity:.55}.r1{left:-24%;top:6%}.r2{left:60%;top:70%}
+.wash{width:190%;height:56%;left:-45%;top:-40%;border-radius:50%;
+  background:radial-gradient(closest-side,transparent 45%,var(--v) 52%,var(--cy) 58%,var(--bl) 63%,var(--g) 70%,var(--r) 78%,#e8473b00 90%);transform:rotate(-10deg)}
+.wash.low{top:auto;bottom:-34%;transform:rotate(8deg)}
+.blob{width:90%;aspect-ratio:1.4;border-radius:50%;background:radial-gradient(closest-side,var(--cy) 0%,var(--bl) 30%,var(--v) 48%,var(--r) 66%,var(--g) 80%,#2fb24c00 100%);opacity:.85}
+.c1{left:-40%;top:-18%}.c2{right:-42%;bottom:-20%;transform:rotate(30deg)}
+.glow{width:140%;height:55%;left:-20%;bottom:-20%;border-radius:50%;background:radial-gradient(closest-side,#7b6bff 0%,#5a49e0 40%,#5a49e000 100%);opacity:.7}
+.bars i{transform-origin:left}.cols i{transform-origin:bottom}.hist i{transform-origin:left}
+.draw{stroke-dasharray:1}
+
+/* Motion: transforms and opacity only. Each slide replays when you land on it (.on). */
+@media (prefers-reduced-motion:no-preference){
+  .slide:not(.on) .b{animation-play-state:paused}
+  .ring{animation:spin 20s linear infinite}
+  .r2{animation-duration:14s;animation-direction:reverse}
+  .wash{animation:sway 6s ease-in-out infinite alternate}
+  .wash.low{animation-name:swaylow}
+  .blob{animation:orbit 8s ease-in-out infinite alternate}
+  .c2{animation-name:orbit2;animation-duration:10s}
+  .glow{animation:pulse 4s ease-in-out infinite alternate}
+  .anim .slide.on .fx{animation:fxin 1.2s cubic-bezier(.2,.8,.2,1) both}
+
+  .anim .slide:not(.on) .rise{opacity:0}
+  .anim .slide.on .rise{animation:rise .8s cubic-bezier(.2,.9,.3,1.12) both;animation-delay:calc(var(--i,0) * 120ms)}
+  .anim .slide.on .mega.rise{transform-origin:left 70%;animation-name:pop;animation-duration:.9s}
+  .anim .slide.on .genres .rise,.anim .slide.on .albums .rise{animation-name:slidein}
+  .anim .slide.on .bars i,.anim .slide.on .hist i{animation:growx 1s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 120ms + var(--k,0) * 70ms + 200ms)}
+  .anim .slide.on .cols i{animation:growy .9s cubic-bezier(.2,.9,.3,1.1) both;animation-delay:calc(300ms + var(--k,0) * 35ms)}
+  .anim .slide.on .draw{animation:draw 1.8s .5s cubic-bezier(.6,0,.2,1) both}
+  .anim .slide.on .holo.rise{animation:rise .8s cubic-bezier(.2,.9,.3,1.12) both,float 4s 1s ease-in-out infinite alternate;animation-delay:120ms,1s}
+  .holo::after{content:"";position:absolute;inset:-40%;background:linear-gradient(105deg,#fff0 42%,#ffffff60 50%,#fff0 58%);animation:shine 3.6s ease-in-out infinite}
+  .disc::before{animation:spin 5s linear infinite}
+  .anim .slide.on .hint{animation:rise .8s both,blink 1.4s 1.6s ease-in-out infinite alternate;animation-delay:360ms,1.6s}
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes sway{from{transform:rotate(-16deg) translateX(-6%)}to{transform:rotate(2deg) translate(6%,2%) scale(1.08)}}
+@keyframes swaylow{from{transform:rotate(14deg) translateX(6%)}to{transform:rotate(-4deg) translate(-6%,-2%) scale(1.08)}}
+@keyframes orbit{to{transform:translate(22%,16%) rotate(60deg) scale(1.25)}}
+@keyframes orbit2{from{transform:rotate(30deg)}to{transform:translate(-20%,-18%) rotate(-30deg) scale(1.25)}}
+@keyframes pulse{to{transform:scale(1.18) translateY(-6%);opacity:1}}
+@keyframes fxin{from{opacity:0;transform:scale(1.35) rotate(-8deg)}}
+@keyframes rise{from{opacity:0;transform:translateY(42px)}to{opacity:1;transform:none}}
+@keyframes pop{0%{opacity:0;transform:scale(.3) translateY(30px)}60%{opacity:1;transform:scale(1.08)}to{opacity:1;transform:none}}
+@keyframes slidein{from{opacity:0;transform:translateX(60px)}to{opacity:1;transform:none}}
+@keyframes growx{from{transform:scaleX(0)}}
+@keyframes growy{from{transform:scaleY(0)}}
+@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes float{to{transform:translateY(-10px) rotate(-1.5deg)}}
+@keyframes shine{from{transform:translateX(-70%)}to{transform:translateX(70%)}}
+@keyframes blink{to{opacity:.25}}
+
+.disc{width:62cqw;max-width:290px;aspect-ratio:1;border-radius:50%;align-self:center;display:grid;place-items:center;
+  background:radial-gradient(circle,#141414 0 44%,#3d2fb0 56%,#6b5cff 64%,#2a2270 78%,#141414 100%);box-shadow:0 0 0 1px #ffffff14}
+.disc{position:relative;overflow:hidden}
+.disc::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(#fff0 0 18%,#ffffff38 24%,#fff0 31% 68%,#ffffff26 74%,#fff0 81%)}
+.disc span{position:relative;font-family:Archivo,sans-serif;font-stretch:100%;font-weight:900;font-style:italic;font-size:14cqw;color:#9fb6ff;letter-spacing:-.04em}
+.cover h1{color:#fff}
+
+.trio,.duo{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:4px}
+.duo{grid-template-columns:repeat(2,minmax(0,1fr))}
+.trio div,.duo div{display:flex;flex-direction:column}
+.trio b,.duo b{font-family:Archivo,sans-serif;font-stretch:100%;font-weight:800;font-size:min(5.2cqw,22px);color:#fff}
+.trio span,.duo span{font-size:14px;opacity:.8}
+
+.bars{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:10px}
+.bars li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:baseline;column-gap:10px;row-gap:6px}
+.rk{font-family:Archivo,sans-serif;font-weight:500;font-size:20px;opacity:.85}
+.nm{font-family:Archivo,sans-serif;font-stretch:112%;font-weight:800;font-size:min(6cqw,22px);overflow-wrap:anywhere;line-height:1.1}
+.vl{font-weight:700;color:#fff}
+.bars i{grid-column:2/4;height:6px;border-radius:6px;background:var(--c);opacity:.45}
+.bars i.hot{opacity:1}
+
+.cols{display:flex;align-items:flex-end;gap:3px;height:min(26cqh,170px);margin-top:6px}
+.col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px}
+.col i{width:100%;border-radius:4px 4px 1px 1px;background:var(--c);opacity:.35;display:block}
+.col.hot i{opacity:1}
+.col span{font-size:13px;opacity:.75;height:16px;line-height:16px}
+
+.hist{display:grid;gap:8px}
+.hist div{display:grid;grid-template-columns:7.2em minmax(0,1fr) 2.4em;align-items:center;gap:10px;font-size:14px}
+.hist i{height:14px;border-radius:4px;background:var(--c);display:block}
+.hist b{color:#fff;text-align:end}
+
+.links{margin:0;padding-left:20px;display:grid;gap:10px}
+.links li{color:#fff}
+.links a{font-weight:600;text-decoration-thickness:1px;text-underline-offset:3px}
+.links span{display:block;font-size:14px;color:var(--c)}
+
+.genres{list-style:none;margin:6px 0 0;padding:0;border-top:1px solid #fff}
+.genres li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:10px;padding:14px 0;border-bottom:1px solid var(--c)}
+.genres li.first{color:#fff;border-bottom-color:#fff}
+.genres span{font-size:22px}
+.genres b{font-family:Archivo,sans-serif;font-stretch:125%;font-weight:800;font-size:min(8cqw,32px);line-height:1.05;overflow-wrap:anywhere}
+.genres em{font-style:normal;font-weight:700}
+
+.albums{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:14px}
+.albums li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:start}
+.albums span{font-size:22px;line-height:1.2}
+.albums b{display:block;font-family:Archivo,sans-serif;font-stretch:118%;font-weight:800;font-size:min(6.6cqw,26px);line-height:1.1}
+.albums em{font-style:normal;font-size:16px;opacity:.85;color:#fff}
+
+.holo{position:relative;border-radius:30px 22px 22px 22px;padding:18px 64px 20px 18px;color:#fff;overflow:hidden;
+  background:linear-gradient(165deg,#f7d48e 0%,#d8ecef 22%,#8fbaf5 42%,#6c5be3 66%,#5a4bd6 82%,#a9e29a 100%);box-shadow:0 20px 50px #0008}
+.holo::before{content:"";position:absolute;inset:0;background:radial-gradient(#fff 1px,transparent 1.5px) 0 0/22px 22px;opacity:.25}
+.strip{position:absolute;right:0;top:0;bottom:0;width:52px;background:#ffffff33;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:16px 0;
+  writing-mode:vertical-rl;font-family:Archivo,sans-serif;font-stretch:100%;font-weight:900;font-style:italic;color:#14113a;font-size:15px}
+.holo-art{position:relative;aspect-ratio:1;width:78%;border-radius:50%;display:grid;place-items:center;margin:0 auto 10px;
+  background:radial-gradient(circle at 35% 30%,#2b2f6b,#141433 70%);box-shadow:0 0 0 4px #ffffff55}
+.holo-art span{font-family:Archivo,sans-serif;font-stretch:125%;font-weight:900;font-size:min(7cqw,30px);background:linear-gradient(90deg,#ffb1a6,#cdf565,#8ff3ff,#b9b1ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.holo-name{position:relative;font-family:Archivo,sans-serif;font-stretch:80%;font-weight:900;font-size:min(13cqw,58px);line-height:1;text-shadow:0 2px 12px #0005;border-bottom:1px solid #fff;padding-bottom:8px}
+.holo-stats{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.holo-stats small{display:block;font-family:Archivo,sans-serif;font-weight:800;font-size:13px;line-height:1.1;min-height:2.2em}
+.holo-stats b{font-family:Archivo,sans-serif;font-stretch:80%;font-weight:800;font-size:min(6.5cqw,28px)}
+
+.merge{width:46cqw;max-width:220px;align-self:center;margin:6px 0}
+
+.card{border-radius:6px;background:#202020;overflow:hidden;color:var(--salmon);box-shadow:0 20px 50px #0008}
+.card-art{height:min(30cqh,220px);display:grid;place-items:center;position:relative;overflow:hidden;
+  background:radial-gradient(70% 90% at 70% 10%,var(--cy) 0,var(--bl) 22%,var(--g) 40%,var(--r) 58%,#202020 80%)}
+.small-disc{width:min(40cqw,30cqh,190px)}
+.small-disc span{font-size:min(9cqw,7cqh)}
+.card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;padding:18px 20px 6px}
+.card-grid small{display:block;font-size:13px;opacity:.85}
+.card-grid ol{margin:4px 0 0;padding-left:1.2em;font-weight:700;font-size:15px;line-height:1.35}
+.card-grid ol li{overflow-wrap:anywhere}
+.card-grid b{font-family:Archivo,sans-serif;font-stretch:112%;font-weight:800;font-size:min(7cqw,30px)}
+.card-foot{display:flex;justify-content:space-between;padding:14px 20px 18px;font-family:Archivo,sans-serif;font-weight:800;font-size:14px}
+.share{align-self:center;min-height:52px;padding:0 30px;border:0;border-radius:99px;background:#fff;color:#111;font:700 18px Figtree,sans-serif;cursor:pointer}
+
+.receipts{margin:0;padding-left:18px;display:grid;gap:10px;color:#ddd;font-size:15px}
+.receipts b{color:#fff}
+.t-dark p{color:#ddd}
+
+#top{position:absolute;left:0;right:0;top:0;z-index:6;padding:12px 14px 0;pointer-events:none}
+#segs{display:flex;gap:3px;pointer-events:auto}
+#segs button{flex:1;height:22px;padding:9px 0;border:0;background:none;cursor:pointer}
+#segs i{display:block;height:3px;border-radius:3px;background:linear-gradient(#fff,#fff) 0/0% 100% no-repeat #ffffff40;transition:background-size .5s ease-out}
+#segs button.done i{background-size:100% 100%}
+#bar{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.mark{display:flex;align-items:center;gap:8px;font-family:Archivo,sans-serif;font-stretch:112%;font-weight:800;font-size:14px;color:#fff}
+.mark svg{width:28px;height:28px}
+.btn{pointer-events:auto;width:44px;height:44px;border-radius:50%;border:0;background:#0006;color:#fff;display:grid;place-items:center;cursor:pointer;font:600 14px Figtree,sans-serif}
+.btn:disabled{opacity:.3;cursor:default}
+#next{position:absolute;right:16px;bottom:18px;z-index:6;width:56px;height:56px;background:#ffffff1f}
+#count{position:absolute;left:20px;bottom:34px;z-index:6;font-size:14px;color:#fffb;pointer-events:none}
+button:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+</style>
+</head>
+<body>
+<main id="stage">
+  <div id="track">
+{{SLIDES}}
+  </div>
+  <div id="top">
+    <div id="segs">{{SEGS}}</div>
+    <div id="bar">
+      <button id="prev" class="btn" type="button" aria-label="Previous slide"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span class="mark"><svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="#fff"/><g fill="none" stroke="#111" stroke-width="2.4" stroke-linecap="round"><path d="M10 21V8M10 13c0 3 8 2 8 6v2"/></g><circle cx="10" cy="7" r="2.2" fill="#111"/><circle cx="18" cy="21.5" r="2.2" fill="#111"/></svg>{{YEAR}} Wrapped</span>
+      <span style="width:44px"></span>
+    </div>
+  </div>
+  <span id="count" aria-live="polite">1 / {{COUNT}}</span>
+  <button id="next" class="btn" type="button" aria-label="Next slide"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+</main>
+<script>
+{
+  const track = document.getElementById('track');
+  const slides = [...track.children];
+  const segs = [...document.querySelectorAll('#segs button')];
+  const prev = document.getElementById('prev'), next = document.getElementById('next'), count = document.getElementById('count');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let cur = -1;
+  let target = null;  // slide a button/tap scroll is heading to; scroll events in between are ignored
+  let settle;
+  document.documentElement.classList.add('anim');
+
+  const fmt = (x, d) => x.toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+  function countUp(el) {
+    const end = +el.dataset.n, d = +(el.dataset.d || 0), t0 = performance.now(), dur = 1400, run = el.run = (el.run || 0) + 1;
+    const step = t => {
+      if (el.run !== run) return;  // a newer replay took over
+      const p = Math.min(1, Math.max(0, (t - t0) / dur));  // the first frame's timestamp can predate t0
+      el.textContent = fmt(end * (1 - (1 - p) ** 3), d);
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  function play(s) {
+    s.classList.remove('on');
+    void s.offsetWidth;  // force a style flush so removing and re-adding .on restarts the CSS animations
+    s.classList.add('on');
+    if (!calm) s.querySelectorAll('.n[data-n]').forEach(countUp);
+  }
+  function show(i) {
+    if (i === cur) return;
+    cur = i;
+    play(slides[i]);
+    // Reset slides you left once they're off screen, so they replay next visit.
+    clearTimeout(settle);
+    settle = setTimeout(() => slides.forEach((s, k) => k !== cur && s.classList.remove('on')), 800);
+    segs.forEach((b, k) => b.classList.toggle('done', k <= i));
+    prev.disabled = i === 0;
+    next.disabled = i === slides.length - 1;
+    count.textContent = (i + 1) + ' / ' + slides.length;
+  }
+  function go(i) {
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    target = i;
+    track.scrollTo({left: i * track.clientWidth, behavior: calm ? 'auto' : 'smooth'});
+    show(i);  // don't wait for scroll events, so quick repeated taps count from the right slide
+  }
+  const nearest = () => Math.round(track.scrollLeft / track.clientWidth);
+  track.addEventListener('scroll', () => {
+    if (target !== null) {
+      // Safari before 26 has no scrollend, so also clear once the scroll lands.
+      if (Math.abs(track.scrollLeft - target * track.clientWidth) < 2) target = null;
+      return;
+    }
+    show(nearest());
+  }, {passive: true});
+  track.addEventListener('scrollend', () => { target = null; show(nearest()); });
+  track.addEventListener('pointerdown', () => { target = null; });  // a manual swipe takes over
+  track.addEventListener('click', ev => {
+    if (ev.target.closest('a,button') || getSelection().toString()) return;
+    const r = track.getBoundingClientRect();
+    go(cur + (ev.clientX - r.left < r.width * 0.3 ? -1 : 1));
+  });
+  prev.addEventListener('click', () => go(cur - 1));
+  next.addEventListener('click', () => go(cur + 1));
+  segs.forEach((b, k) => b.addEventListener('click', () => go(k)));
+  addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowRight' || ev.key === ' ') { ev.preventDefault(); go(cur + 1); }
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); go(cur - 1); }
+  });
+  const copy = document.getElementById('copy');
+  copy?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(copy.dataset.text); copy.textContent = 'Copied'; }
+    catch { copy.textContent = 'Copy blocked here'; }
+    setTimeout(() => copy.textContent = 'Copy summary', 1800);
+  });
+  show(0);
+}
+</script>
+</body>
+</html>
