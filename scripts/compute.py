@@ -46,7 +46,8 @@ BOTS = {b.lower() for b in cfg.get("bots", [])} | {"dependabot", "renovate", "re
 
 
 def local(ts):
-    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(TZ)
+    # Jira writes "+0000"; Python before 3.11 only reads "+00:00".
+    return datetime.fromisoformat(re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", ts.replace("Z", "+00:00"))).astimezone(TZ)
 
 
 def in_year(ts):
