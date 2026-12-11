@@ -293,7 +293,7 @@ if tok:
   <div class="trio rise" style="--i:3">
     <div><b>{short(tok["output"])}</b><span>tokens written back</span></div>
     <div><b>{cache_pct}%</b><span>re-read from cache</span></div>
-    <div><b>{e(top_model)}</b><span>your most-used model</span></div>
+    {f'<div><b>{e(top_model)}</b><span>your most-used model</span></div>' if top_model else ""}
   </div>
   {breakdown}
   <p class="small rise" style="--i:9">Input, output and cache tokens from {e(and_list(tok["agents"]))}, added together.{claude_note}</p>""")
