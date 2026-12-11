@@ -129,5 +129,11 @@ class Sharing(unittest.TestCase):
         self.assertEqual(json.loads(blob.group(1))["name"], "</script><b>x")
 
 
+class TopBar(unittest.TestCase):
+    def test_mark_is_a_four_bar_equalizer(self):
+        _, html = run({"github": {"orgs": []}}, {"github": GITHUB})
+        self.assertIn('<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>', html)
+
+
 if __name__ == "__main__":
     unittest.main()
