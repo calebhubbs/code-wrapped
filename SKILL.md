@@ -31,10 +31,13 @@ missing source just drops its slides.
 | Python 3.9+ | `python3 --version` | required |
 | GitHub | `gh auth status` | `gh auth login` (the person runs it: suggest `! gh auth login`) |
 | GitLab | `glab auth status` | `glab auth login` |
-| Jira Cloud | `JIRA_API_TOKEN` is set | token from https://id.atlassian.com/manage-profile/security/api-tokens |
+| Jira Cloud | `acli jira auth status` shows their site, or `JIRA_API_TOKEN` is set | `acli jira auth login --web` (the person runs it), or a token from https://id.atlassian.com/manage-profile/security/api-tokens |
 | Claude Code | `~/.claude/history.jsonl` exists | nothing to do; slides are skipped |
 
-Never print, log or write the Jira token anywhere. It's read from the environment only.
+Prefer `acli` when it's already logged in: there's no token to handle. If both
+are set, the token wins. With `acli`, each ticket is read one at a time, so a
+few hundred tickets take a minute or two. Never print, log or write the Jira
+token anywhere. It's read from the environment only.
 
 ## 3. Write config.json
 
@@ -46,7 +49,7 @@ round of questions:
 - `github.orgs`: which orgs count as work. Empty list = every repo they touched, personal included.
 - `gitlab.groups`: group paths that count as work, e.g. `acme/web`. Set `gitlab.host` for self-hosted GitLab.
 - `exclude`: words that drop matching repos, MR titles and Claude project folders (side projects, a repo they don't want shown).
-- `jira.site` and `jira.email` if they use Jira Cloud.
+- `jira.site` if they use Jira Cloud (`acli jira auth status` shows it), plus `jira.email` for the token method.
 - `company` (optional) appears on the cover.
 
 Optional polish, usually after a first look at the page:
