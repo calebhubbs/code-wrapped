@@ -332,8 +332,10 @@ summary_text = "\n".join([
     f"Engineering status: {status}",
 ])
 cells = [(f"{MRS} merged", merged_n), (f"{MRS} reviewed", reviews_n), ("Lines written", lines["added"])]
-cells += [("Tickets done", j["resolved"])] if j else [("Active days", t["active_days"])]
-cells += [("Claude prompts", ai["prompts"]), ("Active days", t["active_days"])] if ai else []
+cells += [("Tickets done", j["resolved"])] if j else []
+cells += [("Claude prompts", ai["prompts"])] if ai else []
+if len(cells) % 2:
+    cells.append(("Active days", t["active_days"]))  # fills the two-column grid's empty spot
 second_list = (("Top features", [k for k, _ in S["scopes"][:5]]) if len(S["scopes"]) >= 3
                else ("Top people reviewed", [k for k, _ in rv["top_people"]]) if rv["top_people"] else ("Kinds of work", [k for k, _ in S["types"][:5]]))
 add("salmon", "none", f"""
