@@ -49,7 +49,7 @@ def fetch_repos(cfg, year):
     base, auth = connect(cfg)
     get = lambda url: common.http_json(url, auth)
     me = get(f"{base}/_apis/connectionData")["authenticatedUser"]["id"]
-    in_year = lambda iso: iso is not None and iso[:4] == str(year)
+    in_year = lambda iso: iso is not None and iso[:4] == str(year)  # shortcut: UTC year, same trade-off as bitbucket.in_year
     mrs, reviews = [], []
     for project in projects(cfg, base, get):
         for p in pull_requests(base, get, project, f"creatorId={me}"):

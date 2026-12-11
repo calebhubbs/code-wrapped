@@ -10,6 +10,8 @@ SERVER_STATE = {"MERGED": "merged", "DECLINED": "closed", "OPEN": "open"}
 
 
 def in_year(iso, year):
+    # shortcut: the year in UTC, not the person's timezone; compute.py re-checks in local time, so only a PR opened
+    # late on Dec 31 local time (already Jan 1 in UTC) is lost. Pass the timezone in if that ever matters.
     return iso is not None and iso[:4] == str(year)
 
 
