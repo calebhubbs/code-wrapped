@@ -170,12 +170,19 @@ add("teal", "corners", f"""
   <ol class="links rise" style="--i:4">{"".join(f'<li><a href="{e(m["url"])}" target="_blank" rel="noopener">{e(m["title"])}</a><span>{e(label(m["repo"]))} · merged {e(m["merged"])}</span></li>' for m in sm[:3])}</ol>""")
 
 mt = S["merge_time"]
-hours_txt = (f'{mt["median_hours"]}<small>h</small>' if mt["median_hours"] < 48 else f'{round(mt["median_hours"] / 24, 1)}<small>d</small>')
+work_start, work_end = mt["work_hours"]
+workday = work_end - work_start
+clock = lambda h: fmt_hour(h).replace(" ", "\u00a0")
+# Past two full workdays, hours stop meaning much to a reader, so switch to workdays.
+if mt["median_work_hours"] < 2 * workday:
+    merge_txt, merge_unit = f'{mt["median_work_hours"]:g}<small>h</small>', "work hours, median"
+else:
+    merge_txt, merge_unit = f'{round(mt["median_work_hours"] / workday, 1):g}<small>d</small>', "workdays, median"
 add("lime", "bottomring", f"""
   <p class="kicker rise" style="--i:0">Open to merged in</p>
-  <h2 class="mega rise" style="--i:1">{hours_txt}</h2>
-  <h3 class="rise" style="--i:2">median</h3>
-  <p class="rise" style="--i:3"><b>{mt["same_day_pct"]}%</b> of your {MR_LONG}s merged the same day you opened them.</p>""")
+  <h2 class="mega rise" style="--i:1">{merge_txt}</h2>
+  <h3 class="rise" style="--i:2">{merge_unit}</h3>
+  <p class="rise" style="--i:3">Counting only {clock(work_start)}–{clock(work_end)} on weekdays, so nights and weekends don't count against you. <b>{mt["same_day_pct"]}%</b> of your {MR_LONG}s merged the same day you opened them.</p>""")
 
 add("salmon", "top", f"""
   <h2 class="title rise" style="--i:0">Your top kinds of work</h2>
@@ -362,6 +369,7 @@ receipts = [
     f"<b>{MR} size.</b> Lines added plus deleted." + (f" {plural(size['zero_line'], 'merged ' + MR)} changed only binary files and {'is' if size['zero_line'] == 1 else 'are'} left out of the size stats." if size["zero_line"] else ""),
     f"<b>Repos.</b> Distinct repos you {'pushed to or ' if 'GitLab' in S['hosts'] else ''}opened {'an' if MR == 'MR' else 'a'} {MR} in. Repos with the same name on two hosts count once.",
     f"<b>Code review.</b> {MRS} by someone else that you approved or commented on, opened in {YEAR} (GitLab: activity during {YEAR}). Bot {MRS} are counted apart.",
+    f"<b>Time to merge.</b> Working hours between opening and merging: {clock(work_start)}–{clock(work_end)}, Monday to Friday, in {e(S['timezone'])}. Public holidays still count as workdays.",
     f"<b>Kinds of work.</b> The conventional-commit prefix in each merged {MR} title (feat, fix, perf…). Titles without one are sorted by keyword.",
     f"<b>Working hours.</b> {'GitLab activity events plus ' if 'GitLab' in S['hosts'] else ''}GitHub {MR} and review times. The streak skips weekends; a missed weekday breaks it.",
     f"<b>Engineering status.</b> The first of {len(STATUSES)} archetypes whose rule your numbers meet, checked in a fixed order.",

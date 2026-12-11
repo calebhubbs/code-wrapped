@@ -17,6 +17,7 @@ ROOT = Path(ap.parse_args().dir)
 cfg = json.load(open(ROOT / "config.json"))
 YEAR = int(cfg.get("year") or date.today().year)
 TZ = ZoneInfo(cfg.get("timezone") or "UTC")
+WORK_START, WORK_END = cfg.get("work_hours") or (9, 17)  # local clock hours, Monday to Friday
 raw = lambda name: json.load(open(ROOT / "raw" / f"{name}.json")) if (ROOT / "raw" / f"{name}.json").exists() else None
 GH, GL, JIRA, CLAUDE = raw("github"), raw("gitlab"), raw("jira"), raw("claude")
 if not (GH or GL):
@@ -91,7 +92,22 @@ for s in sizes:
     key = list(buckets)[0 if s < 10 else 1 if s < 100 else 2 if s < 500 else 3 if s < 1000 else 4]
     buckets[key] += 1
 
-hours_to_merge = sorted((local(m["merged"]) - local(m["created"])).total_seconds() / 3600 for m in merged)
+
+
+def work_hours_between(start, end):
+    """Hours between two times that fall inside working hours on weekdays, so a Friday-to-Monday MR isn't charged the weekend.
+    shortcut: public holidays still count as workdays; add a holiday list to config if that skews someone's numbers."""
+    total, day = 0.0, start.date()
+    while day <= end.date():
+        if day.weekday() < 5:
+            open_ = datetime(day.year, day.month, day.day, WORK_START, tzinfo=TZ)
+            close = datetime(day.year, day.month, day.day, WORK_END, tzinfo=TZ)
+            total += max(0.0, (min(end, close) - max(start, open_)).total_seconds())
+        day += timedelta(days=1)
+    return total / 3600
+
+
+work_hours_to_merge = sorted(work_hours_between(local(m["created"]), local(m["merged"])) for m in merged)
 same_day = sum(1 for m in merged if local(m["merged"]).date() == local(m["created"]).date())
 
 # ---------- repos ----------
@@ -279,7 +295,8 @@ stats = dict(
               runners_up=[pick(m) for m in sized[-4:-1][::-1]],
               buckets=list(buckets.items()), under_100=round(100 * sum(1 for s in sizes if s < 100) / len(sizes)),
               zero_line=sum(1 for m in merged if m["size"] == 0)),
-    merge_time=dict(median_hours=round(st.median(hours_to_merge), 1), same_day_pct=round(100 * same_day / len(merged))),
+    merge_time=dict(median_work_hours=round(st.median(work_hours_to_merge), 1), same_day_pct=round(100 * same_day / len(merged)),
+                    work_hours=[WORK_START, WORK_END]),
     repos=dict(total=len(all_repos),
                top=[dict(repo=r, merged=n, lines=repo_lines[r]) for r, n in repo_merged.most_common(5)],
                top_repo=dict(name=top_repo, merged=len(top_repo_mrs), share=round(100 * len(top_repo_mrs) / len(merged)),
@@ -310,6 +327,8 @@ assert sum(buckets.values()) == len(sizes) == len(merged) - stats["size"]["zero_
 assert sum(n for _, n in stats["types"]) == len(merged)
 assert not any(excluded(m["path"], m["title"]) for m in mrs)
 assert stats["reviews"]["approved"] <= stats["reviews"]["humans"]
+_fri_4pm, _mon_10am = datetime(2026, 1, 9, WORK_START + 7, tzinfo=TZ), datetime(2026, 1, 12, WORK_START + 1, tzinfo=TZ)
+assert work_hours_between(_fri_4pm, _mon_10am) == (WORK_END - WORK_START - 7) + 1, "weekend hours leaked into time to merge"
 json.dump(stats, open(ROOT / "stats.json", "w"), indent=1, default=str)
 print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "jira", "claude")}, indent=1, default=str))
 print("Wrote stats.json. Next: python3 build.py")
