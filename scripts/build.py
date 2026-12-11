@@ -73,13 +73,14 @@ def link(url, text):
     return f'<a class="pill" href="{e(url)}" target="_blank" rel="noopener">{text} ↗</a>'
 
 
-mrs, lines, size, rep, t, rv, j, ai, tok = S["mrs"], S["lines"], S["size"], S["repos"], S["time"], S["reviews"], S["jira"], S["claude"], S.get("ai_tokens")
-big, tr = size["biggest"], rep["top_repo"]
+mrs, lines, size, rep, t, rv, tix, ai, tok = S["mrs"], S["lines"], S["size"], S["repos"], S["time"], S["reviews"], S["tickets"], S["claude"], S.get("ai_tokens")
+# size is null when no host reported line counts (Azure DevOps): the line and size slides are left out.
+big, tr = size and size["biggest"], rep["top_repo"]
 slides = []
 add = lambda theme, fx, body, cls="": slides.append((theme, fx, body, cls))
 
 where = f" at {e(S['company'])}" if S.get("company") else ""
-sources = [MR_LONG + "s", "code review"] + (["tickets"] if j else []) + (["AI agents" if tok and len(tok["agents"]) > 1 else "Claude"] if ai or tok else [])
+sources = [MR_LONG + "s", "code review"] + (["tickets"] if tix else []) + (["AI agents" if tok and len(tok["agents"]) > 1 else "Claude"] if ai or tok else [])
 add("holo", "ring", f"""
   <div class="disc rise" style="--i:0"><span>{YEAR}</span></div>
   <h1 class="rise" style="--i:1">Your {YEAR}<br>Wrapped</h1>
@@ -95,7 +96,7 @@ add("salmon", "none", f"""
   <p class="rise" style="--i:2">{opener}</p>
   <p class="quote rise" style="--i:3">{e(fp["title"] or "")}</p>""", "bottom")
 
-host_split = (f": {n(mrs['gitlab'])} on GitLab, {n(mrs['github'])} on GitHub" if mrs["gitlab"] and mrs["github"] else "")
+host_split = ": " + ", ".join(f"{n(c)} on {h}" for h, c in mrs["by_host"]) if len(mrs["by_host"]) > 1 else ""
 add("teal", "corners", f"""
   <p class="kicker rise" style="--i:0">Good job</p>
   <h2 class="mega rise" style="--i:1">{num(mrs["merged"])}</h2>
@@ -103,7 +104,8 @@ add("teal", "corners", f"""
   <p class="rise" style="--i:3">You opened {n(mrs["opened"])} and {mrs["merge_rate"]}% of them made it in{host_split}.</p>""")
 
 pages = round(lines["added"] / 50)
-add("lime", "top", f"""
+if lines["measured_mrs"]:
+    add("lime", "top", f"""
   <p class="kicker rise" style="--i:0">You wrote</p>
   <h2 class="mega{" long" if lines["added"] >= 10000 else ""} rise" style="--i:1">+{num(lines["added"])}</h2>
   <h3 class="rise" style="--i:2">lines of code</h3>
@@ -132,7 +134,7 @@ add("lav", "violet", f"""
     <div class="holo-stats">
       <div><small>Merged</small><b>{n(tr["merged"])}</b></div>
       <div><small>Of all your merges</small><b>{tr["share"]}%</b></div>
-      <div><small>Lines changed</small><b>{n(tr["lines"])}</b></div>
+      {f'<div><small>Lines changed</small><b>{n(tr["lines"])}</b></div>' if lines["measured_mrs"] else f'<div><small>Your repos</small><b>{n(rep["total"])}</b></div>'}
     </div>
   </div>""")
 
@@ -145,16 +147,17 @@ add("salmon", "bottomring", f"""
   {columns(t["months"], MONTHS, t["months"].index(max(t["months"])))}
   <p class="small rise" style="--i:3">Merged {MRS} per month. Biggest single day: {e(t["best_day"])}, with {plural(t["best_day_n"], "merge")}.</p>""")
 
-top_bucket = max(c for _, c in size["buckets"]) or 1
-add("salmon", "top", f"""
+if size:
+    top_bucket = max(c for _, c in size["buckets"]) or 1
+    add("salmon", "top", f"""
   <h2 class="title rise" style="--i:0">How big is a {e(FIRST)} {MR}?</h2>
   <h2 class="mega rise" style="--i:1">{num(size["median"])}</h2>
   <h3 class="rise" style="--i:2">lines, median</h3>
   <div class="hist rise" style="--i:3">{"".join(f'<div><span>{e(k)}</span><i style="width:{100 * v / top_bucket:.1f}%;--k:{k_i}"></i><b>{v}</b></div>' for k_i, (k, v) in enumerate(size["buckets"]))}</div>
   <p class="small rise" style="--i:4">Lines added plus deleted. Mean {n(size["mean"])}, 90th percentile {n(size["p90"])}. {size["under_100"]}% came in under 100 lines.</p>""")
 
-ru = "".join(f'<li><a href="{e(m["url"])}" target="_blank" rel="noopener">{e(m["title"])}</a><span>{n(m["size"])} lines · {e(label(m["repo"]))}</span></li>' for m in size["runners_up"])
-add("salmon", "top", f"""
+    ru = "".join(f'<li><a href="{e(m["url"])}" target="_blank" rel="noopener">{e(m["title"])}</a><span>{n(m["size"])} lines · {e(label(m["repo"]))}</span></li>' for m in size["runners_up"])
+    add("salmon", "top", f"""
   <p class="kicker rise" style="--i:0">Your heaviest lift</p>
   <h2 class="{"big" if len(big["short_title"]) <= 40 else "title"} rise" style="--i:1">{e(big["short_title"])}</h2>
   <div class="trio rise" style="--i:2">
@@ -165,10 +168,10 @@ add("salmon", "top", f"""
   <p class="rise" style="--i:3">{e(label(big["repo"]))}, merged {e(big["merged"])}. {link(big["url"], "Open it")}</p>
   {f'<p class="sub rise" style="--i:4">Runners-up</p><ol class="links rise" style="--i:5">{ru}</ol>' if ru else ""}""")
 
-sm = size["smallest"]
-tied = (f"{size['smallest_n']} {MRS} tied for smallest. Sometimes one line is the whole job." if size["smallest_n"] > 1
-        else "Small and precise.")
-add("teal", "corners", f"""
+    sm = size["smallest"]
+    tied = (f"{size['smallest_n']} {MRS} tied for smallest. Sometimes one line is the whole job." if size["smallest_n"] > 1
+            else "Small and precise.")
+    add("teal", "corners", f"""
   <p class="kicker rise" style="--i:0">And your lightest touch</p>
   <h2 class="mega rise" style="--i:1">{n(sm[0]["size"])}</h2>
   <h3 class="rise" style="--i:2">{"line" if sm[0]["size"] == 1 else "lines"}</h3>
@@ -225,21 +228,24 @@ if rv["humans"]:
   <p class="rise" style="--i:3">{e(md["name"])}'s <b>{e(md["title"])}</b>. {quip}</p>
   <p class="rise" style="--i:4">{link(md["url"], "See the thread")}</p>""")
 
-if j and j["resolved"]:
-    proj = j["projects"]
+if tix and tix["resolved"]:
+    proj = tix["projects"]
+    board = f"On the {e(tix['sources'][0])} board" if len(tix["sources"]) == 1 else "Tickets done"
+    # Some trackers can't say who wrote a ticket (reported is null): then the line is left out rather than showing 0.
+    wrote = f"You also wrote {plural(tix['reported'], 'ticket')} yourself." if tix["reported"] is not None else ""
     proj_line = (f" {proj[0][1]} in {e(proj[0][0])}, {proj[1][1]} in {e(proj[1][0])}." if len(proj) > 1 else "")
-    cycle = f" Median of {j['median_cycle_days']:g} days from created to done." if j["median_cycle_days"] is not None else ""
+    cycle = f" Median of {tix['median_cycle_days']:g} days from created to done." if tix["median_cycle_days"] is not None else ""
     add("lime", "top", f"""
-  <p class="kicker rise" style="--i:0">On the Jira board</p>
-  <h2 class="mega rise" style="--i:1">{num(j["resolved"])}</h2>
+  <p class="kicker rise" style="--i:0">{board}</p>
+  <h2 class="mega rise" style="--i:1">{num(tix["resolved"])}</h2>
   <h3 class="rise" style="--i:2">tickets done</h3>
-  {bars(j["types"][:5], False)}
-  <p class="small rise" style="--i:7">You also wrote {plural(j["reported"], "ticket")} yourself.{cycle}{proj_line}</p>""")
-    if len(j["epics"]) >= 3:
+  {bars(tix["types"][:5], False)}
+  <p class="small rise" style="--i:7">{wrote}{cycle}{proj_line}</p>""")
+    if len(tix["epics"]) >= 3:
         add("lav", "violet", f"""
   <h2 class="title rise" style="--i:0">Your top epics</h2>
   <p class="sub rise" style="--i:1">Tickets you closed under each epic</p>
-  <ol class="albums">{"".join(f'<li class="rise" style="--i:{i + 1}"><span>{i}</span><div><b>{e(k)}</b><em>{plural(v, "ticket")}</em></div></li>' for i, (k, v) in enumerate(j["epics"], 1))}</ol>""")
+  <ol class="albums">{"".join(f'<li class="rise" style="--i:{i + 1}"><span>{i}</span><div><b>{e(k)}</b><em>{plural(v, "ticket")}</em></div></li>' for i, (k, v) in enumerate(tix["epics"], 1))}</ol>""")
 
 hour_labels = [{0: "12a", 6: "6a", 12: "12p", 18: "6p"}.get(h, "") for h in range(24)]
 wellbeing = " Healthy." if t["late_pct"] <= 5 and t["weekend_days"] <= 10 else ""
@@ -312,12 +318,12 @@ STATUSES = [
     ("Shipping Machine", merged_n >= 250 or (merged_n >= 100 and ratio < 0.75),
      f"<b>{n(merged_n)}</b> {MR_LONG}s merged, {mt['same_day_pct']}% of them the same day you opened them. You don't wait for the train, you are the train.",
      svg(["M40 160 L100 115 L160 160", "M40 115 L100 70 L160 115", "M40 70 L100 25 L160 70"])),
-    ("The Surgeon", merged_n >= 30 and size["median"] < 60,
+    *([("The Surgeon", merged_n >= 30 and size["median"] < 60,
      f"Your median {MR} was just <b>{size['median']} lines</b>. Small, precise cuts that reviewers love.",
      svg(["M30 100 H85", "M140 45 V155", "M115 100 H170"])),
     ("The Architect", big["size"] >= 10000 or size["mean"] >= 1000,
      f"Your biggest {MR} changed <b>{n(big['size'])} lines</b> across {n(big['files'])} files. Some people fix things; you move foundations.",
-     svg(["M20 185 V125 H60 V70 H100 V20 H140 V95 H180 V185"])),
+     svg(["M20 185 V125 H60 V70 H100 V20 H140 V95 H180 V185"]))] if size else []),
     ("The Explorer", rep["total"] >= 15,
      f"You left fingerprints on <b>{rep['total']} repos</b>. There's no corner of the codebase you won't walk into.",
      svg(["M100 100 L35 40", "M100 100 L165 40", "M100 100 L30 150", "M100 100 L170 150", "M100 100 L100 185"], [(35, 40), (165, 40), (30, 150), (170, 150), (100, 185)])),
@@ -341,17 +347,18 @@ add("lav", "violet", f"""
 summary_text = "\n".join([
     f"{NAME} · {YEAR} Wrapped" + (f" ({S['company']} engineering)" if S.get("company") else ""),
     f"{n(merged_n)} {MR_LONG}s merged ({n(mrs['opened'])} opened)",
-    f"+{n(lines['added'])} / −{n(lines['deleted'])} lines · median {MR} {size['median']} lines",
+    *([f"+{n(lines['added'])} / −{n(lines['deleted'])} lines · median {MR} {size['median']} lines"] if size else []),
     *([f"{n(reviews_n)} teammates' {MRS} reviewed · {n(rv['approved'])} approvals · {n(rv['comments'])} comments"] if reviews_n else []),
-    *([f"{n(j['resolved'])} Jira tickets done"] if j else []),
+    *([f"{n(tix['resolved'])} {' and '.join(tix['sources'])} tickets done"] if tix else []),
     *([f"{n(ai['prompts'])} prompts to Claude Code"] if ai else []),
     *([f"{short(tok['total'])} AI tokens ({', '.join(tok['agents'])})"] if tok else []),
     "Top repos: " + ", ".join(label(r["repo"]) for r in rep["top"][:3]),
-    f"Biggest {MR}: {big['title']} ({n(big['size'])} lines)",
+    *([f"Biggest {MR}: {big['title']} ({n(big['size'])} lines)"] if size else []),
     f"Engineering status: {status}",
 ])
-cells = [(f"{MRS} merged", merged_n), (f"{MRS} reviewed", reviews_n), ("Lines written", lines["added"])]
-cells += [("Tickets done", j["resolved"])] if j else []
+cells = [(f"{MRS} merged", merged_n), (f"{MRS} reviewed", reviews_n)]
+cells += [("Lines written", lines["added"])] if lines["measured_mrs"] else []
+cells += [("Tickets done", tix["resolved"])] if tix else []
 cells += [("Claude prompts", ai["prompts"])] if ai else []
 if len(cells) % 2:
     cells.append(("Active days", t["active_days"]))  # fills the two-column grid's empty spot
@@ -373,21 +380,23 @@ add("salmon", "none", f"""
 sc = S["scope"]
 scope_bits = ([f"GitHub repos in {e(', '.join(sc['github_orgs']))}" if sc["github_orgs"] else "all your GitHub repos"] if "GitHub" in S["hosts"] else []) \
     + ([f"GitLab projects under {e(', '.join(sc['gitlab_groups']))}" if sc["gitlab_groups"] else f"all your projects on {e(sc['gitlab_host'])}"] if "GitLab" in S["hosts"] else []) \
-    + ([f"Jira on {e(sc['jira_site'])}"] if j else [])
+    + [e(h) for h in S["hosts"] if h not in ("GitHub", "GitLab")] \
+    + ([f"Jira on {e(sc['jira_site'])}" if b == "Jira" else e(b) for b in tix["sources"]] if tix else [])
 excl = f" Anything matching {e(', '.join(sc['exclude']))} is left out." if sc["exclude"] else ""
 receipts = [
     f"<b>Scope.</b> {'; '.join(scope_bits)}.{excl}",
     f"<b>{MR_LONG.capitalize()}s.</b> Ones you authored and opened in {YEAR}: {n(mrs['opened'])} opened, {n(merged_n)} merged, {mrs['closed']} closed without merging, {mrs['open']} still open. Lines, files and commits count merged ones only.",
-    f"<b>{MR} size.</b> Lines added plus deleted." + (f" {plural(size['zero_line'], 'merged ' + MR)} changed only binary files and {'is' if size['zero_line'] == 1 else 'are'} left out of the size stats." if size["zero_line"] else ""),
+    *([f"<b>{MR} size.</b> Lines added plus deleted." + (f" {plural(size['zero_line'], 'merged ' + MR)} changed only binary files and {'is' if size['zero_line'] == 1 else 'are'} left out of the size stats." if size["zero_line"] else "")] if size else []),
     f"<b>Repos.</b> Distinct repos you {'pushed to or ' if 'GitLab' in S['hosts'] else ''}opened {'an' if MR == 'MR' else 'a'} {MR} in. Repos with the same name on two hosts count once.",
     f"<b>Code review.</b> {MRS} by someone else that you approved or commented on, opened in {YEAR} (GitLab: activity during {YEAR}). Bot {MRS} are counted apart.",
     f"<b>Time to merge.</b> Working hours between opening and merging: {clock(work_start)}–{clock(work_end)}, Monday to Friday, in {e(S['timezone'])}. Public holidays still count as workdays.",
     f"<b>Kinds of work.</b> The conventional-commit prefix in each merged {MR} title (feat, fix, perf…). Titles without one are sorted by keyword.",
-    f"<b>Working hours.</b> {'GitLab activity events plus ' if 'GitLab' in S['hosts'] else ''}GitHub {MR} and review times. The streak skips weekends; a missed weekday breaks it.",
+    f"<b>Working hours.</b> {'GitLab activity events plus ' if 'GitLab' in S['hosts'] else ''}{MR}, merge and review times. The streak skips weekends; a missed weekday breaks it.",
     f"<b>Engineering status.</b> The first of {len(STATUSES)} archetypes whose rule your numbers meet, checked in a fixed order.",
 ]
-if j:
-    receipts.insert(6, f"<b>Jira.</b> Tickets assigned to you and moved to Done in {YEAR}. \"Wrote\" means you reported it in {YEAR}.")
+if tix:
+    receipts.insert(-3, f"<b>Tickets.</b> Tickets assigned to you and moved to done in {YEAR}, from {e(' and '.join(tix['sources']))}."
+                    + (f" \"Wrote\" means you reported it in {YEAR}." if tix["reported"] is not None else ""))
 if ai:
     receipts.append(f"<b>Claude.</b> Prompts are what you typed into Claude Code in {YEAR}, from its local history; slash commands are left out.")
 if tok:

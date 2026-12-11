@@ -20,10 +20,23 @@ TZ = ZoneInfo(cfg.get("timezone") or "UTC")
 WORK_START, WORK_END = cfg.get("work_hours") or (9, 17)  # local clock hours, Monday to Friday
 raw = lambda name: json.load(open(ROOT / "raw" / f"{name}.json")) if (ROOT / "raw" / f"{name}.json").exists() else None
 GH, GL, JIRA, CLAUDE = raw("github"), raw("gitlab"), raw("jira"), raw("claude")
-# Same shape: see agent_totals in fetch.py. Turned off in config means left out, even if an old raw file is still there.
-AGENTS = {name: raw(key) for name, key in (("OpenCode", "opencode"), ("Cursor", "cursor")) if cfg.get(key) not in (None, False)}
-if not (GH or GL):
-    raise SystemExit("No GitHub or GitLab data in raw/. Run fetch.py first; the page needs at least one of them.")
+
+
+def turned_on(source):
+    """Turned off in config means left out, even if an old raw file from an earlier run is still there."""
+    if source == "azure_boards":
+        return bool((cfg.get("azure_devops") or {}).get("boards"))
+    return cfg.get(source) not in (None, False)
+
+
+# Same shape: see agent_totals in sources/ai.py.
+AGENTS = {name: raw(key) for name, key in (("OpenCode", "opencode"), ("Cursor", "cursor")) if turned_on(key)}
+# Newer sources write the shared MR/Review and Ticket shapes themselves (see the design doc); GitHub, GitLab and Jira
+# keep their raw API dumps and are turned into those shapes below.
+CODE_HOSTS = [raw(k) for k in ("bitbucket", "bitbucket_server", "azure_devops") if turned_on(k) and raw(k)]
+TRACKERS = [raw(k) for k in ("linear", "github_issues", "azure_boards", "asana", "shortcut") if turned_on(k) and raw(k)]
+if not (GH or GL or CODE_HOSTS):
+    raise SystemExit("No code host data in raw/. Run fetch.py first; the page needs at least one code host.")
 
 EXCLUDE = [x.lower() for x in cfg.get("exclude", [])]
 GH_ORGS = [o.lower() + "/" for o in (cfg.get("github") or {}).get("orgs") or []]
@@ -77,15 +90,18 @@ for p in (GH or {}).get("prs", []):
     mrs.append(dict(host="GitHub", repo=path.split("/")[-1], path=path, title=p["title"], url=p["url"],
                     state=state, created=p["createdAt"], merged=p["mergedAt"],
                     add=p["additions"], dele=p["deletions"], files=p["changedFiles"], commits=p["commits"]["totalCount"]))
+for h in CODE_HOSTS:
+    mrs += [m for m in h["mrs"] if not excluded(m["path"], m["title"])]
 mrs = [m for m in mrs if in_year(m["created"])]
 for m in mrs:
-    m["size"] = m["add"] + m["dele"]
+    m["size"] = None if m["add"] is None else m["add"] + m["dele"]  # Azure DevOps doesn't report line counts
 merged = [m for m in mrs if m["state"] == "merged"]
+measured = [m for m in merged if m["size"] is not None]
 if not merged:
     raise SystemExit(f"No merged MRs/PRs found for {YEAR} in scope. Check github.orgs / gitlab.groups / exclude in config.json.")
 
 # Size stats skip 0-line MRs: they change only binary files (images, fonts), so "0 lines" would misstate their size.
-sized = sorted([m for m in merged if m["size"] > 0], key=lambda m: m["size"])
+sized = sorted([m for m in measured if m["size"] > 0], key=lambda m: m["size"])
 sizes = [m["size"] for m in sized]
 pick = lambda m: {k: m[k] for k in ("title", "repo", "url", "add", "dele", "files", "size", "host")} | {"merged": local(m["merged"]).strftime("%b %-d")}
 
@@ -116,7 +132,7 @@ same_day = sum(1 for m in merged if local(m["merged"]).date() == local(m["create
 repo_merged = C.Counter(m["repo"] for m in merged)
 repo_lines = C.Counter()
 for m in merged:
-    repo_lines[m["repo"]] += m["size"]
+    repo_lines[m["repo"]] += m["size"] or 0
 projects = (GL or {}).get("projects", {})
 ev_path = lambda e: projects.get(str(e.get("project_id"))) or ""
 ev = [e for e in (GL or {}).get("events", []) if in_year(e["created_at"]) and ev_path(e) and in_scope(ev_path(e), GL_GROUPS)]
@@ -203,6 +219,9 @@ for p in gh_rev:
     r["comments"] += sum(n["comments"]["totalCount"] or (n["state"] in ("COMMENTED", "CHANGES_REQUESTED")) for n in nodes)
     if not nodes:
         r["comments"] += 1  # found through commenter:, so there's at least one comment
+shared_reviews = [r for h in CODE_HOSTS for r in h["reviews"] if in_year(r["when"]) and not excluded(r["repo"], r["title"])]
+for r in shared_reviews:
+    reviewed[(r["host"], r["url"])] = {k: r[k] for k in ("author", "name", "title", "url", "repo", "approved", "comments")}
 human = {k: v for k, v in reviewed.items() if not is_bot(v["author"])}
 bots = {k: v for k, v in reviewed.items() if is_bot(v["author"])}
 people = C.Counter(v["name"] for v in human.values())
@@ -210,8 +229,11 @@ most_discussed = max(human.values(), key=lambda v: v["comments"]) if human else 
 
 # ---------- time ----------
 stamps = [local(e["created_at"]) for e in ev]
-stamps += [local(m["created"]) for m in mrs if m["host"] == "GitHub"]
-stamps += [local(m["merged"]) for m in merged if m["host"] == "GitHub"]
+# GitLab's MR times are already in its activity events; every other host's come from the MRs themselves.
+stamps += [local(m["created"]) for m in mrs if m["host"] != "GitLab"]
+stamps += [local(m["merged"]) for m in merged if m["host"] != "GitLab"]
+stamps += [local(r["when"]) for r in shared_reviews]
+stamps += [local(ts) for h in CODE_HOSTS for ts in h.get("activity", [])]
 for p in gh_rev:
     for r in (p.get("reviews") or {}).get("nodes", []):
         if r["submittedAt"] and in_year(r["submittedAt"]):
@@ -250,18 +272,38 @@ else:
     t = local(fm["created"])
     first = dict(kind="mr", when=t.strftime("%B %-d"), time=t.strftime("%-I:%M %p"), repo=fm["repo"], ref=None, title=fm["title"])
 
-# ---------- Jira ----------
-jira = None
-if JIRA:
-    f = lambda i, k: i["fields"].get(k)
-    resolved = [i for i in JIRA["done"] if in_year(f(i, "resolutiondate")) and f(i, "status")["statusCategory"]["key"] == "done"]
-    reported = [i for i in JIRA["reported"] if in_year(f(i, "created"))]
-    cycle = sorted((local(f(i, "resolutiondate")) - local(f(i, "created"))).days for i in resolved)
-    epics = C.Counter((f(i, "parent") or {}).get("fields", {}).get("summary") for i in resolved if f(i, "parent"))
-    jira = dict(resolved=len(resolved), reported=len(reported),
-                types=C.Counter(f(i, "issuetype")["name"] for i in resolved).most_common(),
-                projects=C.Counter(f(i, "project")["name"] for i in resolved).most_common(),
-                epics=epics.most_common(5), median_cycle_days=st.median(cycle) if cycle else None)
+# ---------- tickets, every tracker added together ----------
+def jira_tickets(data):
+    """Jira's raw search results in the shared Ticket shape. `done` means done and assigned to you, as every tracker sets it."""
+    by_key = {}
+    for i in data["done"]:
+        f = i["fields"]
+        by_key[i["key"]] = dict(source="Jira", key=i["key"], title=f.get("summary"), type=f["issuetype"]["name"],
+                                project=f["project"]["name"], epic=((f.get("parent") or {}).get("fields") or {}).get("summary"),
+                                created=f["created"], resolved=f.get("resolutiondate"),
+                                done=f["status"]["statusCategory"]["key"] == "done", reported_by_me=False)
+    for i in data["reported"]:
+        f = i["fields"]
+        by_key.setdefault(i["key"], dict(source="Jira", key=i["key"], title=f.get("summary"), type=f["issuetype"]["name"],
+                                         project=f["project"]["name"], epic=None, created=f["created"], resolved=None,
+                                         done=False))["reported_by_me"] = True
+    return list(by_key.values())
+
+
+boards = ([dict(source="Jira", tickets=jira_tickets(JIRA), reported_available=True)] if JIRA else []) + TRACKERS
+tickets = None
+if boards:
+    every = [t for b in boards for t in b["tickets"]]
+    resolved = [t for t in every if t["done"] and in_year(t["resolved"])]
+    cycle = sorted((local(t["resolved"]) - local(t["created"])).days for t in resolved)
+    tickets = dict(sources=[b["source"] for b in boards], resolved=len(resolved),
+                   # None, not 0, when no tracker can say who wrote a ticket: the page then leaves the line out.
+                   reported=sum(1 for t in every if t["reported_by_me"] and in_year(t["created"]))
+                   if any(b["reported_available"] for b in boards) else None,
+                   types=C.Counter(t["type"] for t in resolved).most_common(),
+                   projects=C.Counter(t["project"] for t in resolved).most_common(),
+                   epics=C.Counter(t["epic"] for t in resolved if t["epic"]).most_common(5),
+                   median_cycle_days=st.median(cycle) if cycle else None)
 
 # ---------- Claude Code ----------
 claude = None
@@ -311,21 +353,22 @@ stats = dict(
     mrs=dict(opened=len(mrs), merged=len(merged), closed=sum(1 for m in mrs if m["state"] == "closed"),
              open=sum(1 for m in mrs if m["state"] in ("opened", "open")),
              gitlab=sum(1 for m in merged if m["host"] == "GitLab"), github=sum(1 for m in merged if m["host"] == "GitHub"),
+             by_host=C.Counter(m["host"] for m in merged).most_common(),
              merge_rate=round(100 * len(merged) / len(mrs))),
-    lines=dict(added=sum(m["add"] for m in merged), deleted=sum(m["dele"] for m in merged),
-               files=sum(m["files"] for m in merged), commits=sum(m["commits"] for m in merged)),
-    size=dict(median=int(st.median(sizes)), mean=round(st.mean(sizes)), p90=sizes[int(len(sizes) * 0.9)],
+    lines=dict(added=sum(m["add"] for m in measured), deleted=sum(m["dele"] for m in measured),
+               files=sum(m["files"] for m in measured), commits=sum(m["commits"] or 0 for m in merged), measured_mrs=len(measured)),
+    size=None if not sizes else dict(median=int(st.median(sizes)), mean=round(st.mean(sizes)), p90=sizes[int(len(sizes) * 0.9)],
               biggest=pick(sized[-1]) | {"short_title": clean_title(sized[-1]["title"])},
               smallest=[pick(m) for m in sized if m["size"] == sizes[0]][:5], smallest_n=sum(1 for s in sizes if s == sizes[0]),
               runners_up=[pick(m) for m in sized[-4:-1][::-1]],
               buckets=list(buckets.items()), under_100=round(100 * sum(1 for s in sizes if s < 100) / len(sizes)),
-              zero_line=sum(1 for m in merged if m["size"] == 0)),
+              zero_line=sum(1 for m in measured if m["size"] == 0)),
     merge_time=dict(median_work_hours=round(st.median(work_hours_to_merge), 1), same_day_pct=round(100 * same_day / len(merged)),
                     work_hours=[WORK_START, WORK_END]),
     repos=dict(total=len(all_repos),
                top=[dict(repo=r, merged=n, lines=repo_lines[r]) for r, n in repo_merged.most_common(5)],
                top_repo=dict(name=top_repo, merged=len(top_repo_mrs), share=round(100 * len(top_repo_mrs) / len(merged)),
-                             lines=sum(m["size"] for m in top_repo_mrs))),
+                             lines=sum(m["size"] or 0 for m in top_repo_mrs))),
     types=types.most_common(), scopes=scopes.most_common(8),
     time=dict(peak_hour=hours.most_common(1)[0][0], hours=[hours.get(h, 0) for h in range(24)],
               peak_day=dows.most_common(1)[0][0], active_days=len(days),
@@ -342,13 +385,13 @@ stats = dict(
                  comments=sum(v["comments"] for v in human.values()), people=len(people),
                  top_people=people.most_common(5), ratio=round(len(human) / len(merged), 2),
                  most_discussed=most_discussed and {k: most_discussed[k] for k in ("title", "name", "url", "comments")}),
-    jira=jira, claude=claude, ai_tokens=ai_tokens,
+    tickets=tickets, claude=claude, ai_tokens=ai_tokens,
 )
 
 # Self-checks: totals that come from different paths must agree before anything is shown.
-assert stats["mrs"]["merged"] == stats["mrs"]["gitlab"] + stats["mrs"]["github"]
+assert stats["mrs"]["merged"] == sum(n for _, n in stats["mrs"]["by_host"])
 assert sum(stats["time"]["months"]) == len(merged)
-assert sum(buckets.values()) == len(sizes) == len(merged) - stats["size"]["zero_line"]
+assert sum(buckets.values()) == len(sizes) == len(measured) - sum(1 for m in measured if m["size"] == 0)
 assert sum(n for _, n in stats["types"]) == len(merged)
 assert not any(excluded(m["path"], m["title"]) for m in mrs)
 assert stats["reviews"]["approved"] <= stats["reviews"]["humans"]
@@ -356,5 +399,5 @@ _fri_4pm, _mon_10am = datetime(2026, 1, 9, WORK_START + 7, tzinfo=TZ), datetime(
 assert work_hours_between(_fri_4pm, _mon_10am) == (WORK_END - WORK_START - 7) + 1, "weekend hours leaked into time to merge"
 assert not ai_tokens or ai_tokens["total"] == sum(n for _, n in ai_tokens["by_agent"])
 json.dump(stats, open(ROOT / "stats.json", "w"), indent=1, default=str)
-print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "jira", "claude", "ai_tokens")}, indent=1, default=str))
+print(json.dumps({k: stats[k] for k in ("mrs", "lines", "repos", "reviews", "tickets", "claude", "ai_tokens")}, indent=1, default=str))
 print("Wrote stats.json. Next: python3 build.py")

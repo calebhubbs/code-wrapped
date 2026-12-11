@@ -41,5 +41,51 @@ class AiTokensDoNotTouchWorkStats(unittest.TestCase):
         self.assertEqual(stats["time"]["active_days"], 2)  # Mar 2 and Mar 4 from the PRs, not the 3 token days
 
 
+def mr(n, created, merged, add=None, dele=None, host="Azure DevOps"):
+    """A merge request already in the shared shape new code hosts write."""
+    return {"host": host, "repo": "web", "path": "acme/web", "title": f"Change {n}", "url": f"https://example.test/pr/{n}",
+            "state": "merged", "created": created, "merged": merged, "add": add, "dele": dele, "files": None if add is None else 1, "commits": 1}
+
+
+def ticket(key, source="Linear", type_="Bug"):
+    return {"source": source, "key": key, "title": key, "type": type_, "project": "Platform", "epic": "Q1",
+            "created": "2026-02-01T00:00:00Z", "resolved": "2026-02-05T00:00:00Z", "done": True, "reported_by_me": True}
+
+
+JIRA_ISSUE = {"key": "WEB-1", "fields": {"summary": "x", "status": {"statusCategory": {"key": "done"}}, "issuetype": {"name": "Story"},
+                                         "project": {"name": "Web"}, "created": "2026-02-01T10:00:00.000+0000",
+                                         "resolutiondate": "2026-02-03T10:00:00.000+0000", "parent": None}}
+
+
+class SharedShapes(unittest.TestCase):
+    def test_host_without_line_counts_skips_size_slides(self):
+        azure = {"host": "Azure DevOps", "activity": [],
+                 "mrs": [mr(1, "2026-03-02T15:00:00Z", "2026-03-02T17:00:00Z"), mr(2, "2026-03-04T15:00:00Z", "2026-03-05T16:00:00Z")],
+                 "reviews": [{"host": "Azure DevOps", "url": "https://example.test/pr/9", "title": "Theirs", "repo": "web",
+                              "author": "bob", "name": "Bob Smith", "approved": True, "comments": 2, "when": "2026-03-03T15:00:00Z"}]}
+        stats, html = run({"azure_devops": {"organization": "acme"}}, {"azure_devops": azure})
+        self.assertEqual(stats["mrs"]["merged"], 2)
+        self.assertEqual(stats["lines"]["measured_mrs"], 0)
+        self.assertEqual(stats["reviews"]["humans"], 1)
+        self.assertNotIn("How big is", html)
+        self.assertNotIn("lines of code", html)
+
+    def test_two_trackers_add_up(self):
+        linear = {"source": "Linear", "tickets": [ticket("ENG-1"), ticket("ENG-2", type_="Story")], "reported_available": True}
+        stats, html = run({"github": {"orgs": []}, "jira": {"site": "x"}, "linear": {}},
+                          {"github": GITHUB, "jira": {"me": {}, "done": [JIRA_ISSUE], "reported": []}, "linear": linear})
+        self.assertEqual(stats["tickets"]["resolved"], 3)
+        self.assertEqual(stats["tickets"]["sources"], ["Jira", "Linear"])
+        self.assertEqual(dict(stats["tickets"]["types"])["Story"], 2)
+        self.assertIn("Tickets done", html)
+
+    def test_one_tracker_names_its_board_and_hides_unknown_reported(self):
+        asana = {"source": "Asana", "tickets": [ticket("T1", "Asana", "Task")], "reported_available": False}
+        stats, html = run({"github": {"orgs": []}, "asana": {}}, {"github": GITHUB, "asana": asana})
+        self.assertIsNone(stats["tickets"]["reported"])
+        self.assertIn("On the Asana board", html)
+        self.assertNotIn("You also wrote", html)
+
+
 if __name__ == "__main__":
     unittest.main()
